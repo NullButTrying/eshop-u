@@ -21,6 +21,7 @@ your installed games, news and reviews, with the look of the original store.
 - **Your installed games:** versions, updates, DLC and size.
 - Wara Wara Plaza's "Nintendo eShop" button opens the program's page.
 - Reviews, wish list, activity, a simulated balance, background music, and 8 languages.
+- **Global reviews:** stars and comments on Homebrew App Store apps and the default store's apps are shared by every console, signed with your account and Mii.
 - **Default store** at `http://eshop-u.surge.sh`, ready with no setup, plus global apps and news for every user.
 - **Your own server** with an **admin portal**: users, blocks, apps, news, reviews, and a store notice.
 

@@ -54,7 +54,7 @@
 
 WUPS_PLUGIN_NAME("eShop-U");
 WUPS_PLUGIN_DESCRIPTION("Native eShop applet with custom content");
-WUPS_PLUGIN_VERSION("v1.3.0");
+WUPS_PLUGIN_VERSION("v1.4.0");
 WUPS_PLUGIN_AUTHOR("eithancrea");
 WUPS_PLUGIN_LICENSE("MIT");
 
@@ -543,7 +543,7 @@ static void after_open(const char *path) {
         g_setup_inst = g_es_instance;
         g_scanning = true;
         diag_reset();
-        diag("eShop abierta (eShop-U v1.3.0) por %s, instancia %u", fresh ? "URL original en memoria" : "initial.oma",
+        diag("eShop abierta (eShop-U v1.4.0) por %s, instancia %u", fresh ? "URL original en memoria" : "initial.oma",
              (unsigned) g_es_instance);
         diag("ini (leido en el menu): %s | servidor=%s | bgm=%s | musica SD=%s | stream applet=%s",
              g_ini_inproc == 1 ? "si" : "no", g_cfg.host, g_cfg.bgm, g_bgm_sdrel[0] ? g_bgm_sdrel : "-",
@@ -742,7 +742,7 @@ static WUPSConfigAPICallbackStatus cfg_open(WUPSConfigCategoryHandle root) {
           WUPSCONFIG_API_RESULT_SUCCESS;
     ok &= WUPSConfigItemBoolean_AddToCategory(root, "rebuild", "Volver a leer los juegos instalados al cerrar", false, false, cb_rebuild) ==
           WUPSCONFIG_API_RESULT_SUCCESS;
-    WUPSConfigItemStub_AddToCategory(root, "eShop-U v1.3.0 - mas opciones en la tienda: Configuracion");
+    WUPSConfigItemStub_AddToCategory(root, "eShop-U v1.4.0 - mas opciones en la tienda: Configuracion");
     return ok ? WUPSCONFIG_API_CALLBACK_RESULT_SUCCESS : WUPSCONFIG_API_CALLBACK_RESULT_ERROR;
 }
 
@@ -776,7 +776,7 @@ static void cfg_close() {
 }
 
 INITIALIZE_PLUGIN() {
-    log_line("==== eShop-U v1.3.0 cargado ====");
+    log_line("==== eShop-U v1.4.0 cargado ====");
     load_config();
     NotificationModule_InitLibrary();
     WUPSConfigAPIOptionsV1 opts = {.name = "eShop-U"};

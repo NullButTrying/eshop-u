@@ -2,6 +2,7 @@
 #include "config.h"
 #include "news_watch.h"
 #include "assets.h"
+#include "https.h"
 #include "sdfs.h"
 #include "sha256.h"
 #include "md5.h"
@@ -493,7 +494,7 @@ static void handle_ping(int c) {
         sd_end(s_srvSd);
     }
     snprintf(j, sizeof(j),
-             "{\"v\":\"1.3.0\",\"server\":\"%s\",\"port\":%d,\"user\":\"%s\",\"proxy\":%d,\"sd\":%d,\"mount\":%d,\"mocha\":%d,\"bgm\":\"%s\",\"season\":\"%s\",\"music\":[%s],\"nmusic\":%d,\"dl\":%d,\"assets\":%d}",
+             "{\"v\":\"1.4.0\",\"server\":\"%s\",\"port\":%d,\"user\":\"%s\",\"proxy\":%d,\"sd\":%d,\"mount\":%d,\"mocha\":%d,\"bgm\":\"%s\",\"season\":\"%s\",\"music\":[%s],\"nmusic\":%d,\"dl\":%d,\"assets\":%d}",
              g_cfg.host, g_cfg.port, s_user, s_proxy ? 1 : 0, sd ? 1 : 0, g_sd_mount_status, g_sd_mocha_status, g_cfg.bgm, season_now(), music, count, s_dlState, assets_count());
     reply_json(c, j);
 }
@@ -508,6 +509,8 @@ static void send_tga_as_bmp(int c, const uint8_t *t, size_t size);
 // calling nn::act from the eShop process crashed the console.
 static uint8_t s_miiTga[0x12000] __attribute__((aligned(0x40)));
 static volatile uint32_t s_miiLen = 0;
+static volatile uint32_t s_pid = 0;  // principal id of the current account
+static char s_miiName[48] = "";       // its Mii name, UTF-8
 
 int local_server_cache_mii() {
     size_t size = 0;
@@ -520,9 +523,94 @@ int local_server_cache_mii() {
             if ((id[i] >= '0' && id[i] <= '9') || (id[i] >= 'a' && id[i] <= 'z') || (id[i] >= 'A' && id[i] <= 'Z') || id[i] == '-' || id[i] == '_' || id[i] == '.') s_user[k++] = id[i];
         s_user[k] = 0;
     }
+    s_pid = nn::act::GetPrincipalId();
+    int16_t mn[nn::act::MiiNameSize] = {};
+    if (nn::act::GetMiiName(mn).IsSuccess()) { // UTF-16 -> UTF-8 (BMP only, as Mii names are)
+        int k = 0;
+        for (size_t i = 0; i < nn::act::MiiNameSize && mn[i] && k < (int) sizeof(s_miiName) - 4; i++) {
+            uint16_t ch = (uint16_t) mn[i];
+            if (ch < 0x20) continue;
+            if (ch < 0x80) s_miiName[k++] = (char) ch;
+            else if (ch < 0x800) { s_miiName[k++] = (char) (0xC0 | ch >> 6); s_miiName[k++] = (char) (0x80 | (ch & 0x3F)); }
+            else if (ch < 0xD800 || ch > 0xDFFF) {
+                s_miiName[k++] = (char) (0xE0 | ch >> 12);
+                s_miiName[k++] = (char) (0x80 | ((ch >> 6) & 0x3F));
+                s_miiName[k++] = (char) (0x80 | (ch & 0x3F));
+            }
+        }
+        s_miiName[k] = 0;
+    }
     nn::act::Finalize();
     s_miiLen = got ? (uint32_t) size : 0;
     return got ? (int) size : -2;
+}
+
+// Global reviews: /__plugin__/grev/<what>?<page query> -> http://REVIEWS_HOST/<what>?...
+// The page's own pid/user/name are dropped and the console's account is added, so a page can only
+// write as the console it runs on. Plain HTTP on purpose: the TLS handshake (ECDSA/ECDHE maths)
+// froze the eShop's browser. Outside s_apiMutex, one request at a time, at most GREV_WAIT_MS.
+#define GREV_WAIT_MS 15000
+static uint8_t s_grevBuf[0x10000];
+static volatile uint32_t s_grevBusy = 0;   // a request is running (compare-and-swap); reset per eShop instance
+static volatile uint32_t s_grevInst = 0;
+static volatile OSTime s_grevStart = 0;
+static bool grev_keep() {
+    return !s_closing && s_grevInst == g_es_instance && OSTicksToMilliseconds(OSGetTime() - s_grevStart) < GREV_WAIT_MS;
+}
+static bool url_safe(char ch) {
+    return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || strchr("%._~-+*!'()=", ch);
+}
+static void url_append(char *o, int &n, int cap, const char *s) {
+    static const char HEX[] = "0123456789ABCDEF";
+    for (; *s && n < cap - 4; s++) {
+        unsigned char ch = (unsigned char) *s;
+        if ((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '.' || ch == '_' || ch == '-') o[n++] = (char) ch;
+        else { o[n++] = '%'; o[n++] = HEX[ch >> 4]; o[n++] = HEX[ch & 15]; }
+    }
+    o[n] = 0;
+}
+static void handle_grev(int c, const char *what, const char *q) {
+    static const char *const OK[] = {"reviews", "review", "review_del", "ratings", "me"};
+    bool known = false;
+    for (const char *w : OK) known |= strcmp(what, w) == 0;
+    if (!known) { reply_json(c, "{\"ok\":0,\"err\":\"path\"}"); return; }
+    char path[1024];
+    int n = snprintf(path, sizeof(path), "/%s?", what);
+    // copy the page's parameters except identity and cache busters
+    const char *p = q;
+    while (*p && n < (int) sizeof(path) - 200) {
+        const char *e = strchr(p, '&');
+        int len = e ? (int) (e - p) : (int) strlen(p);
+        bool skip = len == 0 || !strncmp(p, "pid=", 4) || !strncmp(p, "user=", 5) || !strncmp(p, "name=", 5) || !strncmp(p, "t=", 2);
+        for (int i = 0; i < len && !skip; i++) skip = !url_safe(p[i]);
+        if (!skip && n + len + 2 < (int) sizeof(path) - 200) {
+            memcpy(path + n, p, len);
+            n += len;
+            path[n++] = '&';
+        }
+        p += len + (e ? 1 : 0);
+    }
+    n += snprintf(path + n, sizeof(path) - n, "pid=%u&user=", (unsigned) s_pid);
+    url_append(path, n, sizeof(path), s_user);
+    n += snprintf(path + n, sizeof(path) - n, "&name=");
+    url_append(path, n, sizeof(path), s_miiName);
+
+    // A finished thread of an earlier request: free its slot (it may still be leaving its function).
+    // Another request still running (ratings and a review list at once): wait for it.
+    bool got = false;
+    for (OSTime w0 = OSGetTime(); !s_closing && OSTicksToMilliseconds(OSGetTime() - w0) < GREV_WAIT_MS; OSSleepTicks(OSMillisecondsToTicks(50)))
+        if ((got = __sync_bool_compare_and_swap(&s_grevBusy, 0, 1))) break;
+    if (!got) { reply_json(c, "{\"ok\":0,\"err\":\"net\"}"); return; }
+    s_grevInst  = g_es_instance;
+    s_grevStart = OSGetTime();
+    int detail  = 0;
+    int len     = http_get(REVIEWS_HOST, path, s_grevBuf, sizeof(s_grevBuf) - 1, &detail, grev_keep);
+    static int s_logged = 0;
+    if (s_logged++ < 8) diag("reviews globales: %s -> %d (HTTP %d) en %d ms", what, len, detail,
+                             (int) OSTicksToMilliseconds(OSGetTime() - s_grevStart));
+    if (len <= 0 || s_grevBuf[0] != '{') { s_grevBusy = 0; reply_json(c, "{\"ok\":0,\"err\":\"net\"}"); return; }
+    reply(c, 200, "application/json", s_grevBuf, len); // the JSON says ok or err
+    s_grevBusy = 0;
 }
 
 static void handle_mii(int c) {
@@ -1391,6 +1479,7 @@ static void handle(int c, int w) {
         proxy(c, raw, s_pbuf[w], sizeof(s_pbuf[w]));
         return;
     }
+    if (strncmp(path, "/grev/", 6) == 0) { handle_grev(c, path + 6, q); return; } // own thread, no lock
     OSLockMutex(&s_apiMutex);
 
     if (strcmp(path, "/ping") == 0) handle_ping(c);
@@ -1719,6 +1808,7 @@ void local_server_reopened() { s_closing = false; }
 
 // Wii U Menu: the applet closed. Its threads and sockets died with its process; forget them.
 void local_server_on_applet_closed() {
+    s_grevBusy = 0;
     g_es_instance = g_es_instance + 1;
     s_lsock     = -1;
     s_proxy     = false;

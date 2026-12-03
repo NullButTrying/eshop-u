@@ -1,20 +1,15 @@
 #include "assets.h"
 #include "config.h"
 #include "flim.h"
+#include "https.h"
 #include "sdfs.h"
 #include "sha256.h"
 
 #include <coreinit/thread.h>
 #include <coreinit/time.h>
-#include <nsysnet/_netdb.h>
-#include <nsysnet/_socket.h>
 #include <notifications/notifications.h>
 #include <mocha/mocha.h>
 
-#include <mbedtls/ctr_drbg.h>
-#include <mbedtls/entropy.h>
-#include <mbedtls/net_sockets.h>
-#include <mbedtls/ssl.h>
 
 #include <sys/stat.h>
 #include <cstdarg>
@@ -173,137 +168,7 @@ static void make_dirs() {
     mkdir(IMG_FS "/native", 0777);
 }
 
-// ---------------------------------------------------------------------------
-// HTTPS client: mbedtls over the system sockets. Every wait is cut in 250 ms slices so stopping
-// the thread (the Wii U Menu closing) never waits on the network.
-// ---------------------------------------------------------------------------
-static bool wait_sock(int s, bool rd, int ms) {
-    for (int t = 0; t < ms && s_run; t += 250) {
-        nsysnet_fd_set fs;
-        struct nsysnet_timeval tv = {0, 250000};
-        NSYSNET_FD_ZERO(&fs);
-        NSYSNET_FD_SET(s, &fs);
-        int r = rd ? RPLWRAP(select)(s + 1, &fs, nullptr, nullptr, &tv) : RPLWRAP(select)(s + 1, nullptr, &fs, nullptr, &tv);
-        if (r > 0) return true;
-        if (r < 0) return false;
-    }
-    return false;
-}
-
-static int bio_send(void *ctx, const unsigned char *buf, size_t len) {
-    int s = *(int *) ctx;
-    if (!wait_sock(s, false, 10000)) return MBEDTLS_ERR_NET_SEND_FAILED;
-    int r = RPLWRAP(send)(s, buf, (int) len, 0);
-    return r > 0 ? r : MBEDTLS_ERR_NET_SEND_FAILED;
-}
-
-static int bio_recv(void *ctx, unsigned char *buf, size_t len) {
-    int s = *(int *) ctx;
-    if (!wait_sock(s, true, 15000)) return MBEDTLS_ERR_NET_RECV_FAILED;
-    int r = RPLWRAP(recv)(s, buf, (int) len, 0);
-    if (r == 0) return MBEDTLS_ERR_NET_CONN_RESET;
-    return r > 0 ? r : MBEDTLS_ERR_NET_RECV_FAILED;
-}
-
-static int tcp_connect(const char *host, int port) {
-    struct hostent *he = RPLWRAP(gethostbyname)(host);
-    if (!he || !he->h_addr_list || !he->h_addr_list[0]) return -1;
-    struct sockaddr_in a;
-    memset(&a, 0, sizeof(a));
-    a.sin_family = AF_INET;
-    a.sin_port   = htons(port);
-    memcpy(&a.sin_addr, he->h_addr_list[0], 4);
-    int s = RPLWRAP(socket)(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-    if (s < 0) return -1;
-    if (s >= NSYSNET_FD_SETSIZE) { RPLWRAP(socketclose)(s); return -1; }
-    int one = 1;
-    RPLWRAP(setsockopt)(s, SOL_SOCKET, SO_NBIO, &one, sizeof(one));
-    RPLWRAP(connect)(s, (struct sockaddr *) &a, sizeof(a));
-    bool ok = wait_sock(s, false, 8000);
-    if (ok) {
-        int err = 0;
-        socklen_t el = sizeof(err);
-        ok = RPLWRAP(getsockopt)(s, SOL_SOCKET, SO_ERROR, &err, &el) == 0 && err == 0;
-    }
-    if (!ok) { RPLWRAP(socketclose)(s); return -1; }
-    RPLWRAP(setsockopt)(s, SOL_SOCKET, SO_BIO, &one, sizeof(one)); // blocking again: every call waits on select first
-    return s;
-}
-
-struct Tls {
-    mbedtls_entropy_context ent;
-    mbedtls_ctr_drbg_context drbg;
-    mbedtls_ssl_config conf;
-    bool ready;
-};
-
-static bool tls_init(Tls &t) {
-    mbedtls_entropy_init(&t.ent);
-    mbedtls_ctr_drbg_init(&t.drbg);
-    mbedtls_ssl_config_init(&t.conf);
-    t.ready = mbedtls_ctr_drbg_seed(&t.drbg, mbedtls_entropy_func, &t.ent, (const unsigned char *) "eShop-U", 7) == 0 &&
-              mbedtls_ssl_config_defaults(&t.conf, MBEDTLS_SSL_IS_CLIENT, MBEDTLS_SSL_TRANSPORT_STREAM, MBEDTLS_SSL_PRESET_DEFAULT) == 0;
-    if (t.ready) {
-        // The files are public and each one is checked against its SHA-256 before it is used,
-        // so the server certificate is not what protects them (and no CA list has to be kept).
-        mbedtls_ssl_conf_authmode(&t.conf, MBEDTLS_SSL_VERIFY_NONE);
-        mbedtls_ssl_conf_rng(&t.conf, mbedtls_ctr_drbg_random, &t.drbg);
-    }
-    return t.ready;
-}
-
-static void tls_free(Tls &t) {
-    mbedtls_ssl_config_free(&t.conf);
-    mbedtls_ctr_drbg_free(&t.drbg);
-    mbedtls_entropy_free(&t.ent);
-}
-
-// GET https://host/path. Returns the body length (body copied to the start of buf) or a negative
-// step number: -1 connect, -2 handshake, -3 request, -4 read, -5 HTTP status, -6 too big.
-static int https_get(Tls &t, const char *host, const char *path, uint8_t *buf, int cap, int *detail) {
-    *detail = 0;
-    int s = tcp_connect(host, 443);
-    if (s < 0) return -1;
-    mbedtls_ssl_context ssl;
-    mbedtls_ssl_init(&ssl);
-    int res = -2, r = mbedtls_ssl_setup(&ssl, &t.conf);
-    if (r == 0) r = mbedtls_ssl_set_hostname(&ssl, host);
-    if (r == 0) {
-        mbedtls_ssl_set_bio(&ssl, &s, bio_send, bio_recv, nullptr);
-        while ((r = mbedtls_ssl_handshake(&ssl)) == MBEDTLS_ERR_SSL_WANT_READ || r == MBEDTLS_ERR_SSL_WANT_WRITE)
-            if (!s_run) break;
-    }
-    int got = 0;
-    if (r == 0) {
-        char req[400];
-        int n = snprintf(req, sizeof(req), "GET %s HTTP/1.0\r\nHost: %s\r\nUser-Agent: eShop-U\r\nConnection: close\r\n\r\n", path, host);
-        int sent = 0;
-        while (sent < n && (r = mbedtls_ssl_write(&ssl, (const unsigned char *) req + sent, n - sent)) > 0) sent += r;
-        res = sent == n ? 0 : -3;
-        while (res == 0) {
-            if (got >= cap) { res = -6; break; }
-            r = mbedtls_ssl_read(&ssl, buf + got, cap - got);
-            if (r > 0) { got += r; continue; }
-            if (r == MBEDTLS_ERR_SSL_WANT_READ || r == MBEDTLS_ERR_SSL_WANT_WRITE) continue;
-            if (r != 0 && r != MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY && r != MBEDTLS_ERR_NET_CONN_RESET) res = -4;
-            break;
-        }
-        if (res == 0) mbedtls_ssl_close_notify(&ssl);
-    }
-    if (r < 0 && res != -6) *detail = r;
-    mbedtls_ssl_free(&ssl);
-    RPLWRAP(socketclose)(s);
-    if (res != 0) return res;
-    if (got < 12 || strncmp((char *) buf, "HTTP/1.", 7) != 0) return -5;
-    if (strncmp((char *) buf + 8, " 200", 4) != 0) { *detail = atoi((char *) buf + 9); return -5; }
-    uint8_t *body = nullptr;
-    for (int i = 0; i + 3 < got; i++)
-        if (memcmp(buf + i, "\r\n\r\n", 4) == 0) { body = buf + i + 4; break; }
-    if (!body) return -5;
-    int len = got - (int) (body - buf);
-    memmove(buf, body, len);
-    return len;
-}
+static bool keep_going() { return s_run; }
 
 // ---------------------------------------------------------------------------
 // The work of one round
@@ -379,12 +244,13 @@ static bool make_grey(const Item &it, uint8_t *buf, int cap) {
     return ok;
 }
 
-static bool download(Tls &t, const Item &it, uint8_t *buf, int cap) {
+static bool download(const Item &it, uint8_t *buf, int cap) {
     char path[300];
     snprintf(path, sizeof(path), ARCHIVE_PATH "%s", it.src);
     int detail = 0;
-    int n = https_get(t, ARCHIVE_HOST, path, buf, cap, &detail);
-    if (n <= 0) { status("error %s: descarga paso %d (%d / -0x%04X)", it.name, n, detail, detail < 0 ? -detail : 0); return false; }
+    int n = https_get(ARCHIVE_HOST, path, buf, cap, &detail, keep_going);
+    if (n < 0) { status("error %s: descarga paso %d (-0x%04X)", it.name, n, detail < 0 ? -detail : 0); return false; }
+    if (detail != 200 || n == 0) { status("error %s: HTTP %d", it.name, detail); return false; }
     Sha256 c;
     char hex[65];
     sha256_init(c);
@@ -405,8 +271,6 @@ static int work_round() {
     uint8_t *buf = (uint8_t *) malloc(CAP);
     if (!buf) { status("error: sin memoria"); return 0; }
     int made = 0;
-    Tls t;
-    bool tlsOk = false, tlsTried = false;
     for (int pass = 0; pass < 2; pass++) { // downloads first, then what is made from them
         for (const Item &it : ITEMS) {
             if (!s_run || s_paused) break;
@@ -414,12 +278,7 @@ static int work_round() {
             bool derived = it.grey != nullptr;
             if ((pass == 0) == derived) continue;
             if (it.src) {
-                if (!tlsTried) {
-                    tlsTried = true;
-                    tlsOk    = tls_init(t);
-                    if (!tlsOk) status("error: no se pudo iniciar TLS");
-                }
-                if (tlsOk && download(t, it, buf, CAP)) made++;
+                if (download(it, buf, CAP)) made++;
             } else if (it.grey) {
                 if (make_grey(it, buf, CAP)) made++;
             } else if (make_bg(it)) {
@@ -427,7 +286,6 @@ static int work_round() {
             }
         }
     }
-    if (tlsTried) tls_free(t);
     free(buf);
     return made;
 }

@@ -8,7 +8,7 @@
  * Catalog: catalog.json (this store) + the Homebrew App Store list (hb-app.store), read through /__hbas__/.
  */
 (function () {
-  var VERSION = '1.2.0';
+  var VERSION = '1.4.0';
 
   // ------------------------------------------------------------------ utils
   function $(id) { return document.getElementById(id); }
@@ -1881,15 +1881,28 @@
   }
 
   // ------------------------------------------------------------------ ratings and reviews
-  // Kept by this store's server (the Homebrew App Store has none): stars 1-5, the two questions of
-  // the original eShop ("who is it for", "how do you play it") and a short comment, shown with the
-  // writer's Mii.
+  // Stars 1-5, the two questions of the original eShop ("who is it for", "how do you play it") and a
+  // short comment, shown with the writer's Mii. The Homebrew App Store has no reviews, so:
+  //  - Homebrew App Store apps and the default store's apps: global reviews, shared by every console
+  //    (the plugin forwards them to the eShop-U reviews server).
+  //  - A store on someone's own server: its own programs' reviews stay on that server.
+  var GLOBAL_SITE = 'eshop-u.surge.sh';
   var REV = {};          // item id -> server answer { me, reviews }
   var RVF = null;        // review form state
   function ident() { return '&pid=' + (PID || '') + '&user=' + encodeURIComponent((PLUG && PLUG.user) || ''); }
-  function revApi(what, q, done) {
-    var x = new XMLHttpRequest();
-    try { x.open('GET', '/__eshopu__/' + what + '?' + q + ident() + '&t=' + new Date().getTime(), true); } catch (e) { done(null); return; }
+  function revGlobal(id) {
+    var it = byId[id];
+    return data.site === GLOBAL_SITE || /^hb:/.test(id) || !!(it && (it.hb || it.global));
+  }
+  function revApi(what, q, done, global) {
+    var x = new XMLHttpRequest(), url;
+    if (global) {
+      if (!PLUG || !LOCAL) { done(null); return; } // only the plugin can reach the global reviews
+      url = LOCAL + '/grev/' + what + '?' + q + '&t=' + new Date().getTime();
+    } else {
+      url = '/__eshopu__/' + what + '?' + q + ident() + '&t=' + new Date().getTime();
+    }
+    try { x.open('GET', url, true); } catch (e) { done(null); return; }
     x.onreadystatechange = function () {
       if (x.readyState !== 4) return;
       var r = null;
@@ -1903,13 +1916,14 @@
       REV[id] = r && r.ok ? r : { reviews: [], err: 1 };
       var box = $('rv-box'), ph = parseHash();
       if (box && ph.view === 'title' && ph.arg === id) box.innerHTML = reviewsHtml(id);
-    });
+    }, revGlobal(id));
   }
   function starsHtml(size, v) {
     var w = Math.max(0, Math.min(100, Math.round(v * 2) / 2 / 5 * 100));
     return '<span class="stars stars-' + size + '"><span class="stars-on" style="width:' + w + '%"></span></span>';
   }
-  function miiSrc(r) { return r.mine && MII ? MII : (r.pid ? '/mii/' + r.pid + '.png' : 'img/mii.svg'); }
+  // Other people's Mii pictures exist only on a store's own server (copied from its consoles).
+  function miiSrc(r, global) { return r.mine && MII ? MII : (r.pid && !global ? '/mii/' + r.pid + '.png' : 'img/mii.svg'); }
   function pct(a, b) { return a + b ? Math.round(a * 100 / (a + b)) : 50; }
   function barHtml(l, r, lt, rt) {
     var p = pct(l, r);
@@ -1944,7 +1958,7 @@
       if (v.who) tags.push(T(v.who === 'everyone' ? 'rv_everyone' : 'rv_gamers'));
       if (v.style) tags.push(T(v.style === 'casual' ? 'rv_casual' : 'rv_intense'));
       h += '<div class="ur-item' + (v.mine ? ' mine' : '') + '">' +
-        '<img class="ur-mii" src="' + esc(miiSrc(v)) + '" onerror="this.onerror=null;this.src=\'img/mii.svg\'" alt="">' +
+        '<img class="ur-mii" src="' + esc(miiSrc(v, revGlobal(id))) + '" onerror="this.onerror=null;this.src=\'img/mii.svg\'" alt="">' +
         '<div class="ur-body"><div class="ur-top"><span class="ur-name">' + esc(v.name) + '</span>' + starsHtml('s', v.stars) +
         '<span class="ur-date">' + esc(fmtDay(v.time * 1000)) + '</span></div>' +
         (v.text ? '<div class="ur-text">' + nl2br(v.text) + '</div>' : '') +
@@ -1954,22 +1968,22 @@
     return h;
   }
   // Stars + number of votes for every title (lists and title header), like the original eShop.
-  var RATES = {};
+  var RATES = {}, GRATES = {};   // this store's / global: item id -> [sum of stars, votes]
   function rateHtml(id) {
-    var r = RATES[id], n = r ? r[1] : 0;
+    var r = (revGlobal(id) ? GRATES : RATES)[id], n = r ? r[1] : 0;
     return starsHtml('s', n ? r[0] / n : 0) + '<span class="rate-n">(' + n + ')</span>';
   }
   function rateLine(id) { return '<span class="rate-line" data-rate="' + esc(id) + '">' + rateHtml(id) + '</span>'; }
+  function showRates() {
+    var all = document.getElementsByTagName('span');
+    for (var i = 0; i < all.length; i++) {
+      var id = all[i].getAttribute('data-rate');
+      if (id) all[i].innerHTML = rateHtml(id);
+    }
+  }
   function loadRates() {
-    revApi('ratings', 'x=1', function (r) {
-      if (!r || !r.ok) return;
-      RATES = r.r || {};
-      var all = document.getElementsByTagName('span');
-      for (var i = 0; i < all.length; i++) {
-        var id = all[i].getAttribute('data-rate');
-        if (id) all[i].innerHTML = rateHtml(id);
-      }
-    });
+    if (data.site !== GLOBAL_SITE) revApi('ratings', 'x=1', function (r) { if (r && r.ok) { RATES = r.r || {}; showRates(); } });
+    revApi('ratings', 'x=1', function (r) { if (r && r.ok) { GRATES = r.r || {}; showRates(); } }, true);
   }
   function canRate(id) { return !!(ACQ[id] || INST[id]); }
 
@@ -2029,7 +2043,7 @@
       loadRates();
       sound('ok');
       dialog(esc(T(del ? 'rv_deleted' : 'rv_thanks')), [{ label: T('ok'), primary: true, fn: function () { history.back(); } }]);
-    });
+    }, revGlobal(id));
   }
 
   // ------------------------------------------------------------------ actions
@@ -2098,7 +2112,7 @@
         if (!canRate(arg)) { sound('error'); dialog(esc(T('rv_need_dl')), [{ label: T('ok'), primary: true }]); break; }
         sound('decide');
         RVF = null;
-        if (!REV[arg]) revApi('reviews', 'id=' + encodeURIComponent(arg), function (r) { if (r && r.ok) REV[arg] = r; go('rvform', arg); });
+        if (!REV[arg]) revApi('reviews', 'id=' + encodeURIComponent(arg), function (r) { if (r && r.ok) REV[arg] = r; go('rvform', arg); }, revGlobal(arg));
         else go('rvform', arg);
         break;
       case 'rvstar':

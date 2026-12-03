@@ -57,3 +57,6 @@ venv/
 global/
 server/global_admin.py
 docs/GLOBAL_ADMIN.md
+
+# Global reviews server (owner only)
+reviews/

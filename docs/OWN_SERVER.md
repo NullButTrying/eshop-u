@@ -6,6 +6,8 @@ A server of your own is for a store with your own apps, users and reviews. The W
 
 With your own server, global apps and news from the default store are also added to your store; your `/admin` manages only your own server.
 
+Reviews of your own programs stay on your server. Homebrew App Store apps and the default store's global apps always use the global reviews, shared by every console, even in your store.
+
 ## 1. Start the server
 
 On the PC (with Python 3), from the project folder:
