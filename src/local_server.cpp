@@ -28,10 +28,8 @@
 #include <strings.h>
 
 volatile int g_srv_state = 0;
-volatile OSTime g_srv_down_at = 0;
-static int s_listen = -1;     // proxy listening socket (127.0.0.1:80), opened before the server thread
-static volatile bool s_stopping = false; // set by local_server_stop (exit hooks)
 static bool s_proxy = false;
+static volatile bool s_closing = false; // the eShop is shutting its sockets down (socket_lib_finish)
 static char s_user[nn::act::AccountIdSize + 1] = "";
 
 // ---------------------------------------------------------------------------
@@ -252,6 +250,7 @@ static int dl_main(int, const char **) {
     bool ok = true;
     for (;;) {
         int n = 0;
+        if (s_closing) { ok = false; break; } // the eShop is closing: stop between chunks
         if (fill < (int) sizeof(s_chunk)) {
             n = RPLWRAP(recv)(s, s_chunk + fill, sizeof(s_chunk) - fill, 0);
             if (n > 0) fill += n;
@@ -493,7 +492,7 @@ static void handle_ping(int c) {
         sd_end(s_srvSd);
     }
     snprintf(j, sizeof(j),
-             "{\"v\":\"1.1.11\",\"server\":\"%s\",\"port\":%d,\"user\":\"%s\",\"proxy\":%d,\"sd\":%d,\"mount\":%d,\"mocha\":%d,\"bgm\":\"%s\",\"season\":\"%s\",\"music\":[%s],\"nmusic\":%d,\"dl\":%d}",
+             "{\"v\":\"1.2.0\",\"server\":\"%s\",\"port\":%d,\"user\":\"%s\",\"proxy\":%d,\"sd\":%d,\"mount\":%d,\"mocha\":%d,\"bgm\":\"%s\",\"season\":\"%s\",\"music\":[%s],\"nmusic\":%d,\"dl\":%d}",
              g_cfg.host, g_cfg.port, s_user, s_proxy ? 1 : 0, sd ? 1 : 0, g_sd_mount_status, g_sd_mocha_status, g_cfg.bgm, season_now(), music, count, s_dlState);
     reply_json(c, j);
 }
@@ -1129,6 +1128,8 @@ static struct sockaddr_in s_up;
 static bool s_upOk = false;
 static int s_proxied = 0;
 
+static bool wait_readable(int s, int ms, int gen = 0); // defined with the server threads
+
 // Resolves host (IP or name) without holding any lock.
 static bool resolve(const char *host, int port, struct sockaddr_in *out) {
     memset(out, 0, sizeof(*out));
@@ -1257,14 +1258,9 @@ static void proxy(int c, const char *raw, uint8_t *pbuf, int pbufSize, int mode 
     n += snprintf(o + n, pbufSize - n, "Connection: close\r\n\r\n");
     if (send_all(s, o, n)) {
         for (;;) {
-            if (s < NSYSNET_FD_SETSIZE) { // at most 15 s without data from the server
-                nsysnet_fd_set fs;
-                struct nsysnet_timeval tv = {15, 0};
-                NSYSNET_FD_ZERO(&fs); NSYSNET_FD_SET(s, &fs);
-                if (RPLWRAP(select)(s + 1, &fs, nullptr, nullptr, &tv) <= 0) {
-                    if (trace) diag("proxy: el servidor no responde (15 s)");
-                    break;
-                }
+            if (!wait_readable(s, 15000)) { // at most 15 s without data from the server
+                if (trace) diag("proxy: el servidor no responde (15 s)");
+                break;
             }
             int r = RPLWRAP(recv)(s, pbuf, pbufSize, 0);
             if (r <= 0) break;
@@ -1355,7 +1351,7 @@ static void handle_server(int c, const char *q) {
     reply_json(c, ok ? "{\"ok\":1}" : "{\"ok\":1,\"saved\":0}");
 }
 
-static bool wait_readable(int s, int ms, int gen = 0);
+
 static void handle(int c, int w) {
     char *req = s_req[w];
     char *raw = s_raw[w];
@@ -1414,22 +1410,46 @@ static void handle(int c, int w) {
     OSUnlockMutex(&s_apiMutex);
 }
 
-// Each worker accepts and serves connections on its own, so an idle connection that the
-// browser opened in advance cannot hold up the others.
-// Every launch starts a new generation of threads; a thread of an older generation leaves as
-// soon as its accept() returns (it still serves a connection it got, with its own buffers).
-static int s_lsock = -1;
+// ---------------------------------------------------------------------------
+// Server threads. Designed "crash-only": the eShop can be killed at any instant (Aroma runs no
+// exit hook for it), so nothing here relies on threads finishing normally. Each worker records
+// the eShop instance it belongs to and a heartbeat; the Wii U Menu bumps the instance when the
+// eShop closes, which marks every older thread and socket as dead without touching them.
+// ---------------------------------------------------------------------------
+volatile uint32_t g_es_instance = 1;          // bumped by the Wii U Menu each time an applet closes
+static int s_lsock = -1;                      // listening socket of the current server
+static uint32_t s_lsockInst = 0;              // instance that opened it (its number means nothing elsewhere)
 static int s_port = 0;
 static int s_requests = 0;
-static volatile int s_gen = 0;            // current generation
-static volatile int s_setAlive[NSETS];    // threads of each set still running
+static volatile int s_gen = 0;                // current generation (one per server start)
 static int s_curSet = -1;
+static volatile uint32_t s_wInst[NSLOTS];     // instance each worker was started in
+static volatile OSTime s_wBeat[NSLOTS];       // last sign of life
+static volatile bool s_wLive[NSLOTS];         // set while the worker runs (stays set if it is killed)
+static volatile int s_healing = 0;
 
-// Waits up to ms for s to have data (or a connection). False on timeout, error or a new launch.
+#define BEAT_DEAD_MS 20000 // a worker of this instance silent this long is gone (it beats every 0.5 s while waiting)
+
+static int my_slot() {
+    OSThread *t = OSGetCurrentThread();
+    for (int i = 0; i < NSLOTS; i++) if (t == &s_wThread[i]) return i;
+    return -1;
+}
+static void beat() {
+    int i = my_slot();
+    if (i >= 0) s_wBeat[i] = OSGetTime();
+}
+static bool slot_free(int i) {
+    if (!s_wLive[i] || s_wInst[i] != g_es_instance) return true; // finished, or its eShop is gone
+    return OSTicksToMilliseconds(OSGetTime() - s_wBeat[i]) > BEAT_DEAD_MS;
+}
+
+// Waits up to ms for s to have data (or a connection). False on timeout, error, closing or a new launch.
 static bool wait_readable(int s, int ms, int gen) { // declared before handle()
     if (s < 0 || s >= NSYSNET_FD_SETSIZE) return true; // cannot select: let the call block
     for (int t = 0; t < ms; t += 500) {
-        if (gen && gen != s_gen) return false;
+        beat();
+        if ((gen && gen != s_gen) || s_closing) return false;
         nsysnet_fd_set fs;
         struct nsysnet_timeval tv = {0, 500000};
         NSYSNET_FD_ZERO(&fs);
@@ -1441,12 +1461,16 @@ static bool wait_readable(int s, int ms, int gen) { // declared before handle()
     return false;
 }
 
+// Each worker accepts and serves connections on its own, so an idle connection that the browser
+// opened in advance cannot hold up the others. It leaves within 0.5 s of a new start or a close.
 static void serve_loop(int slot, int gen, int ls) {
-    int set = slot / NWORKERS, bad = 0;
-    __atomic_add_fetch(&s_setAlive[set], 1, __ATOMIC_SEQ_CST);
+    s_wInst[slot] = g_es_instance;
+    s_wBeat[slot] = OSGetTime();
+    s_wLive[slot] = true;
+    int bad = 0;
     for (;;) {
-        if (gen != s_gen) break;           // a new launch has its own threads
-        if (s_stopping) { g_srv_state = 0; break; }
+        s_wBeat[slot] = OSGetTime();
+        if (gen != s_gen || s_closing) break;
         nsysnet_fd_set fs;
         struct nsysnet_timeval tv = {0, 500000};
         int r = 1;
@@ -1454,45 +1478,26 @@ static void serve_loop(int slot, int gen, int ls) {
             NSYSNET_FD_ZERO(&fs);
             NSYSNET_FD_SET(ls, &fs);
             r = RPLWRAP(select)(ls + 1, &fs, nullptr, nullptr, &tv);
-            if (r == 0) continue;          // nothing yet: check again
+            if (r == 0) continue; // nothing yet: check again
         }
         int c = r > 0 ? RPLWRAP(accept)(ls, nullptr, nullptr) : -1;
-        bool current = gen == s_gen;
         if (c >= 0) {
             bad = 0;
             if (++s_requests <= 3) diag("servidor: peticion %d recibida (hilo %d)", s_requests, slot);
             handle(c, slot);
             RPLWRAP(socketclose)(c);
-            if (!current) break;
             continue;
         }
-        if (!current) break;
-        if (s_stopping) { g_srv_state = 0; break; }
+        if (gen != s_gen || s_closing) break;
         static int s_acceptErr = 0;
-        int e = RPLWRAP(socketlasterr)();
-        // accept failing means the eShop is closing (error 50, 43...): from now on no SD writes
-        g_diag_quiet = true;
-        if (s_acceptErr++ < 3) diag("servidor: accept fallo (%d) hilo %d", e, slot);
-        if (++bad >= 10) { // the eShop is closing (socket library gone): this launch is over
+        if (s_acceptErr++ < 3) diag("servidor: accept fallo (%d) hilo %d", RPLWRAP(socketlasterr)(), slot);
+        if (++bad >= 10) { // the socket library is gone: this launch is over
             g_srv_state = 0;
-            if (g_srv_down_at == 0) g_srv_down_at = OSGetTime();
             break;
         }
         OSSleepTicks(OSMillisecondsToTicks(50));
     }
-    // The last thread of this launch closes the listening socket, so the port is free again for
-    // the next launch (a socket left open kept port 80 busy and the next page never loaded).
-    if (__atomic_sub_fetch(&s_setAlive[set], 1, __ATOMIC_SEQ_CST) == 0) {
-        bool mine = false;
-        int want = ls;
-        if (__atomic_compare_exchange_n(&s_lsock, &want, -1, false, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST)) mine = true;
-        want = ls;
-        if (__atomic_compare_exchange_n(&s_listen, &want, -1, false, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST)) mine = true;
-        if (mine) {
-            RPLWRAP(shutdown)(ls, 2);
-            RPLWRAP(socketclose)(ls);
-        }
-    }
+    s_wLive[slot] = false;
 }
 static volatile int s_startLs = -1;
 static int worker_main(int arg, const char **) {
@@ -1503,61 +1508,39 @@ static int worker_main(int arg, const char **) {
 static int free_set() {
     for (int i = 0; i < NSETS; i++) {
         int k = (s_curSet + 1 + i + NSETS) % NSETS; // prefer the set not used last time
-        if (s_setAlive[k] == 0) return k;
+        bool ok = true;
+        for (int w = 0; w < NWORKERS; w++) ok &= slot_free(k * NWORKERS + w);
+        if (ok) return k;
     }
     return -1;
 }
 
-// True if our server answers http://127.0.0.1:<port>/__plugin__/alive within ~0.4 s.
-// The state flag alone is not proof: threads of an earlier launch can look alive while blocked
-// on a dead socket.
-bool local_server_probe() {
-    if (s_port <= 0 || s_lsock < 0) return false;
-    int s = RPLWRAP(socket)(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-    if (s < 0 || s >= NSYSNET_FD_SETSIZE) { if (s >= 0) RPLWRAP(socketclose)(s); return false; }
-    int one = 1;
-    RPLWRAP(setsockopt)(s, SOL_SOCKET, SO_NBIO, &one, sizeof(one));
-    struct sockaddr_in a;
-    memset(&a, 0, sizeof(a));
-    a.sin_family      = AF_INET;
-    a.sin_port        = htons(s_port);
-    a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    RPLWRAP(connect)(s, (struct sockaddr *) &a, sizeof(a));
-    bool ok = false;
-    nsysnet_fd_set fs;
-    struct nsysnet_timeval tv;
-    NSYSNET_FD_ZERO(&fs); NSYSNET_FD_SET(s, &fs);
-    tv.tv_sec = 0; tv.tv_usec = 200000;
-    if (RPLWRAP(select)(s + 1, nullptr, &fs, nullptr, &tv) > 0) {
-        static const char q[] = "GET /__plugin__/alive HTTP/1.0\r\n\r\n";
-        if (RPLWRAP(send)(s, q, sizeof(q) - 1, 0) == (int) sizeof(q) - 1) {
-            char r[16];
-            OSTime t0 = OSGetTime();
-            while (!ok && OSTicksToMilliseconds(OSGetTime() - t0) < 400) {
-                NSYSNET_FD_ZERO(&fs); NSYSNET_FD_SET(s, &fs);
-                tv.tv_sec = 0; tv.tv_usec = 100000;
-                if (RPLWRAP(select)(s + 1, &fs, nullptr, nullptr, &tv) <= 0) continue;
-                int n = RPLWRAP(recv)(s, r, sizeof(r), 0);
-                if (n <= 0) break;
-                ok = n >= 5 && memcmp(r, "HTTP/", 5) == 0;
-                break;
-            }
-        }
+// True if workers of the current server are running in this eShop instance.
+bool local_server_alive() {
+    if (g_srv_state != 1 || s_lsock < 0 || s_lsockInst != g_es_instance || s_curSet < 0) return false;
+    for (int w = 0; w < NWORKERS; w++) {
+        int i = s_curSet * NWORKERS + w;
+        if (s_wLive[i] && s_wInst[i] == g_es_instance && OSTicksToMilliseconds(OSGetTime() - s_wBeat[i]) < 3000) return true;
     }
-    RPLWRAP(socketclose)(s);
-    return ok;
-}
-
-// The plugin's own threads must not trigger launch handling from the FS hooks.
-bool local_server_own_thread() {
-    OSThread *t = OSGetCurrentThread();
-    if (t == &s_dlThread || t == &s_srvThread || t == &s_spThread) return true;
-    for (int i = 0; i < NSLOTS; i++) if (t == &s_wThread[i]) return true;
     return false;
 }
 
+int local_server_port() { return s_port > 0 ? s_port : 80; }
+
+// The plugin's own threads must not trigger launch handling from the hooks.
+bool local_server_own_thread() {
+    OSThread *t = OSGetCurrentThread();
+    if (t == &s_dlThread || t == &s_srvThread || t == &s_spThread) return true;
+    return my_slot() >= 0;
+}
+
 static void start_workers(int ls) {
+    // Workers of this same instance (a second start) leave within 0.5 s once s_gen changes.
     int set = free_set();
+    for (int i = 0; set < 0 && i < 40; i++) {
+        OSSleepTicks(OSMillisecondsToTicks(25));
+        set = free_set();
+    }
     if (set < 0) {
         g_srv_state = -4;
         diag("servidor: los %d grupos de hilos siguen ocupados", NSETS);
@@ -1565,23 +1548,27 @@ static void start_workers(int ls) {
     }
     int gen = s_gen + 1;
     if (gen > 0xffffff) gen = 1;
-    s_gen     = gen;     // older threads leave after their next accept()
+    s_gen     = gen;
     s_curSet  = set;
-    s_lsock   = ls;
     s_startLs = ls;
     int made  = 0;
     for (int w = 0; w < NWORKERS; w++) {
         int slot = set * NWORKERS + w;
+        s_wLive[slot] = false;
         memset(&s_wThread[slot], 0, sizeof(s_wThread[slot]));
         if (OSCreateThread(&s_wThread[slot], worker_main, slot | (gen << 8), nullptr, s_wStack[slot] + sizeof(s_wStack[slot]),
                            sizeof(s_wStack[slot]), 12, (OSThreadAttributes) (OS_THREAD_ATTRIB_AFFINITY_ANY | OS_THREAD_ATTRIB_DETACHED))) {
             OSSetThreadName(&s_wThread[slot], "eShop-U worker");
+            s_wInst[slot] = g_es_instance;
+            s_wBeat[slot] = OSGetTime();
+            s_wLive[slot] = true; // counts as running from now on (the thread sets it again)
             OSResumeThread(&s_wThread[slot]);
             made++;
         }
     }
     g_srv_state = made ? 1 : -3;
-    diag("servidor: %d hilos nuevos (grupo %d, generacion %d) en 127.0.0.1:%d", made, set, gen, s_port);
+    diag("servidor: %d hilos nuevos (grupo %d, generacion %d, instancia %u) en 127.0.0.1:%d", made, set, gen,
+         (unsigned) g_es_instance, s_port);
 }
 
 static int srv_main(int, const char **) {
@@ -1601,86 +1588,77 @@ static int srv_main(int, const char **) {
         g_srv_state = -2;
         return 0;
     }
-    s_port = LOCAL_PORT;
+    s_port      = LOCAL_PORT;
+    s_lsock     = ls;
+    s_lsockInst = g_es_instance;
     start_workers(ls);
     return 0;
 }
 
-// Ports tried for the proxy, in order. SO_REUSEADDR is NOT set: a listening socket left over
-// from the previous eShop launch would otherwise share the port and receive the browser's
-// connections without anyone accepting them (error 111-1007 on every other launch).
+// Ports for the proxy. Port 80 comes first and is opened with SO_REUSEADDR: after a close it
+// stays "in use" for a while (old connections in TIME_WAIT), and moving to another port changed
+// the page URL, which broke every launch that was not detected exactly. The sockets of a closed
+// eShop are gone with its process, so reusing the port is safe.
 static const int PROXY_PORTS[] = {80, 8080, 8081, 8082, 8083};
-static int s_ownerUpid = -1;
 
-
-
-
-int local_server_open_proxy(bool enable) {
-    // The eShop is often kept in memory between launches: the previous launch's listening socket
-    // is then still open in this process and holds its port. Close it first.
-    s_gen = s_gen + 1; // threads of the previous launch leave within 0.5 s and close their socket
-    for (int i = 0; (s_setAlive[0] || s_setAlive[1]) && i < 100; i++) OSSleepTicks(OSMillisecondsToTicks(30));
-    if (s_setAlive[0] || s_setAlive[1]) diag("proxy: hilos anteriores aun activos: %d + %d", (int) s_setAlive[0], (int) s_setAlive[1]);
-    else {
-        // no thread left to close it: close the previous socket here
-        int old = s_lsock >= 0 ? s_lsock : s_listen;
-        if (old >= 0 && s_ownerUpid >= 0 && (int) OSGetUPID() == s_ownerUpid) {
-            RPLWRAP(shutdown)(old, 2);
-            int r = RPLWRAP(socketclose)(old);
-            diag("proxy: socket anterior cerrado (%d)", r);
-        }
+// Closes the listening socket, only if this eShop instance opened it (in a new process that
+// number may belong to one of the eShop's own sockets).
+static void close_listen() {
+    int ls = s_lsock;
+    bool mine = ls >= 0 && s_lsockInst == g_es_instance;
+    s_lsock = -1;
+    if (mine) {
+        RPLWRAP(shutdown)(ls, 2);
+        RPLWRAP(socketclose)(ls);
     }
-    s_ownerUpid = -1;
-    s_listen = -1;
-    s_lsock  = -1;
-    s_proxy  = false;
-    s_upOk   = false;
+}
+
+static int open_port(int port) {
+    int ls = RPLWRAP(socket)(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    if (ls < 0) { diag("proxy: socket() fallo (%d)", RPLWRAP(socketlasterr)()); return -2; }
+    int one = 1;
+    RPLWRAP(setsockopt)(ls, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
+    struct sockaddr_in a;
+    memset(&a, 0, sizeof(a));
+    a.sin_family      = AF_INET;
+    a.sin_port        = htons(port);
+    a.sin_addr.s_addr = htonl(INADDR_LOOPBACK); // only the console itself
+    if (RPLWRAP(bind)(ls, (struct sockaddr *) &a, sizeof(a)) < 0 || RPLWRAP(listen)(ls, 16) < 0) {
+        diag("proxy: 127.0.0.1:%d ocupado (%d)", port, RPLWRAP(socketlasterr)());
+        RPLWRAP(socketclose)(ls);
+        return -1;
+    }
+    return ls;
+}
+
+static int open_proxy_ports(bool enable, int onlyPort) {
+    s_gen = s_gen + 1; // workers of a previous start in this same eShop leave within 0.5 s
+    close_listen();
+    s_proxy   = false;
+    s_upOk    = false;
     s_proxied = 0;
-    s_stopping = false;
+    s_closing = false;
     if (!enable) return 0;
-    socket_lib_init();
+    socket_lib_init(); // the applet does it too; harmless
     OSTime t0 = OSGetTime();
     for (int port : PROXY_PORTS) {
-        int ls = RPLWRAP(socket)(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-        if (ls < 0) { diag("proxy: socket() fallo (%d)", RPLWRAP(socketlasterr)()); return 0; }
-        struct sockaddr_in a;
-        memset(&a, 0, sizeof(a));
-        a.sin_family      = AF_INET;
-        a.sin_port        = htons(port);
-        a.sin_addr.s_addr = htonl(INADDR_LOOPBACK); // only the console itself
-        if (RPLWRAP(bind)(ls, (struct sockaddr *) &a, sizeof(a)) < 0 || RPLWRAP(listen)(ls, 16) < 0) {
-            diag("proxy: 127.0.0.1:%d ocupado (%d), probando otro", port, RPLWRAP(socketlasterr)());
-            RPLWRAP(socketclose)(ls);
-            continue;
-        }
-        s_listen    = ls;
+        if (onlyPort && port != onlyPort) continue;
+        int ls = open_port(port);
+        if (ls == -2) return 0;
+        if (ls < 0) continue;
+        s_lsock     = ls;
+        s_lsockInst = g_es_instance;
         s_port      = port;
         s_proxy     = true;
-        s_ownerUpid = (int) OSGetUPID();
-        diag("proxy: 127.0.0.1:%d listo (%u ms, upid %d)", port, (unsigned) OSTicksToMilliseconds(OSGetTime() - t0), s_ownerUpid);
+        diag("proxy: 127.0.0.1:%d listo (%u ms, instancia %u)", port, (unsigned) OSTicksToMilliseconds(OSGetTime() - t0),
+             (unsigned) g_es_instance);
         return port;
     }
     diag("proxy: ningun puerto libre");
     return 0;
 }
 
-// Called from the exit hooks: close the listening socket while still inside the eShop process,
-// so the next launch finds the port free.
-volatile OSTime g_exit_at = 0;
-void local_server_stop(const char *why) {
-    g_exit_at = OSGetTime();
-    if (s_ownerUpid < 0 || (int) OSGetUPID() != s_ownerUpid) return;
-    s_stopping = true;
-    int ls = s_lsock >= 0 ? s_lsock : s_listen;
-    s_lsock = -1;
-    s_listen = -1;
-    s_ownerUpid = -1;
-    if (ls >= 0) {
-        RPLWRAP(shutdown)(ls, 2);
-        RPLWRAP(socketclose)(ls);
-    }
-    diag("servidor: cerrado (%s)", why);
-}
+int local_server_open_proxy(bool enable) { return open_proxy_ports(enable, 0); }
 
 void local_server_start() {
     OSInitMutex(&s_apiMutex);
@@ -1688,13 +1666,12 @@ void local_server_start() {
     s_upOk = s_glOk = s_hbOk = false; // the network may have changed since the last launch
     s_proxied = 0;
     socket_lib_init(); // already done by the applet; harmless
-    if (s_dlState != DL_DONE && s_dlState != DL_ERROR) s_dlState = DL_IDLE; // a download cut by closing the eShop
     s_requests = 0;
-    s_stopping = false;
-    g_srv_down_at = 0;
+    s_closing  = false;
+    if (s_dlState != DL_DONE && s_dlState != DL_ERROR) s_dlState = DL_IDLE; // a download cut by closing the eShop
     if (s_spState == 2) s_spState = 0; // measure again on this launch (when a WUP page asks)
-    if (s_listen >= 0) { // proxy mode: the socket is open already
-        start_workers(s_listen);
+    if (s_lsock >= 0 && s_lsockInst == g_es_instance) { // proxy mode: the socket is open already
+        start_workers(s_lsock);
         return;
     }
     if (free_set() < 0) { g_srv_state = -4; diag("servidor: hilos ocupados"); return; }
@@ -1705,3 +1682,49 @@ void local_server_start() {
         diag("servidor: hilo creado");
     }
 }
+
+// The browser is connecting to our address but no server of this instance is running (the start
+// was missed, or the server died): start one right now on that port.
+void local_server_heal(int port) {
+    if (s_closing || !g_cfg.enabled || !g_cfg.proxy) return;
+    if (__atomic_exchange_n(&s_healing, 1, __ATOMIC_SEQ_CST)) { // another thread is doing it
+        for (int i = 0; s_healing && i < 60; i++) OSSleepTicks(OSMillisecondsToTicks(25));
+        return;
+    }
+    if (!local_server_alive()) {
+        diag("servidor: la pagina conecta a 127.0.0.1:%d y no hay servidor: se arranca ahora", port);
+        if (open_proxy_ports(true, port) > 0) local_server_start();
+    }
+    __atomic_store_n(&s_healing, 0, __ATOMIC_SEQ_CST);
+}
+
+// The eShop is shutting down its sockets (socket_lib_finish): stop before the library goes away.
+void local_server_closing() {
+    s_closing   = true;
+    s_gen       = s_gen + 1;
+    g_srv_state = 0;
+    close_listen();
+}
+
+// The eShop came back from socket_lib_finish (it initialises the library again).
+void local_server_reopened() { s_closing = false; }
+
+// Wii U Menu: the applet closed. Its threads and sockets died with its process; forget them.
+void local_server_on_applet_closed() {
+    g_es_instance = g_es_instance + 1;
+    s_lsock     = -1;
+    s_proxy     = false;
+    s_closing   = false;
+    g_srv_state = 0;
+    s_healing   = 0;
+    for (int i = 0; i < NSLOTS; i++) s_wLive[i] = false;
+    if (s_dlState != DL_DONE && s_dlState != DL_ERROR && s_dlState != DL_IDLE) {
+        snprintf(s_dlErr, sizeof(s_dlErr), "cerrado");
+        s_dlState = DL_ERROR; // a download cut by closing the eShop
+    }
+    if (s_spState == 1) s_spState = 0;
+    if (s_wupState == WUP_CHECK || s_wupState == WUP_INSTALL) s_wupState = WUP_ERROR;
+}
+
+// Exit hooks of normal apps (never called for the eShop applet).
+void local_server_stop(const char *) {}

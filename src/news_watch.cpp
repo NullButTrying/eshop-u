@@ -31,6 +31,7 @@ static OSTime s_ledOffAt  = 0;       // when the blink ends (0 = LED off)
 static OSThread s_thread __attribute__((aligned(16)));
 static uint8_t *s_stack = nullptr;
 static volatile bool s_run = false, s_started = false;
+static volatile bool s_paused = false; // an applet (the eShop...) has the screen: no SD or network work
 
 static void led(bool on) {
     if (!s_pid) {
@@ -142,11 +143,12 @@ static int watch_main(int, const char **) {
             s_ledOffAt = 0;
             led(false);
         }
-        if (OSGetTime() < next) continue;
+        if (s_paused || OSGetTime() < next) continue;
         next = OSGetTime() + OSMillisecondsToTicks(CHECK_EVERY_MS);
         char rev[48];
         bool ok = fetch_rev(rev, sizeof(rev));
         if (!s_run) break;
+        if (s_paused) continue; // the screen went to an applet meanwhile: try again later
         save_seen();
         if (!ok || !rev[0]) continue;
         if (!s_seen[0]) { // first time: everything published so far counts as seen
@@ -199,3 +201,5 @@ void news_mark_seen(const char *rev) {
         s_lit[0] = '\0';
     }
 }
+
+void news_watch_pause(bool paused) { s_paused = paused; }

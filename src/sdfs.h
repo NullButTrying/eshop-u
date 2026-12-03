@@ -53,12 +53,11 @@ bool sd_unlock(SdSession &s);
 // Read up to max bytes of an absolute path into an 0x40-aligned buffer. Returns bytes read, or -1.
 int sd_read_abs(SdSession &s, const char *absPath, void *alignedBuf, int max);
 
-// Diagnostics written from inside the eShop to wiiu/eshop-u-diag.txt (rewritten each eShop launch).
+// Diagnostics of each eShop launch, kept in memory only (never written from inside the eShop);
+// the Wii U Menu saves them to wiiu/eshop-u-diag.txt when it gets the screen back.
 void diag_reset();
 void diag(const char *fmt, ...);
-// Once the eShop starts closing, diag() keeps lines in memory only: an SD write from the
-// closing applet froze the next launch on the Wii U loading screen. diag_reset() clears it.
-extern volatile bool g_diag_quiet;
+const char *diag_text(int *len, uint32_t *serial);
 
 // Mount the SD card on a client that is not ours (the applet's), so it can open SD paths.
 bool sd_mount_on(FSClient *client, char *mountOut, int mountOutSize);

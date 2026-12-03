@@ -43,6 +43,9 @@
 #include <coreinit/time.h>
 #include <coreinit/title.h>
 
+#include <nsysnet/_socket.h>
+#include <sys/stat.h>
+
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
@@ -50,7 +53,7 @@
 
 WUPS_PLUGIN_NAME("eShop-U");
 WUPS_PLUGIN_DESCRIPTION("Native eShop applet with custom content");
-WUPS_PLUGIN_VERSION("v1.1.11");
+WUPS_PLUGIN_VERSION("v1.2.0");
 WUPS_PLUGIN_AUTHOR("eithancrea");
 WUPS_PLUGIN_LICENSE("MIT");
 
@@ -311,27 +314,26 @@ static void load_config() {
     log_line("Config: enabled=%d override_nintendo=%d url=%s bgm=%s", g_cfg.enabled, g_cfg.override_nintendo, g_url_new, g_cfg.bgm);
 }
 
-// eShop process: read the ini again (it may have changed since the menu started) and decide the music.
-static SdSession g_hookSd;
+// Wii U Menu (plugin context, devoptab works): read the ini and decide the music for the next
+// eShop launch. The eShop itself never reads the SD (it can be killed in the middle of it).
+static bool sd_file_exists(const char *rel) {
+    char p[200];
+    snprintf(p, sizeof(p), "fs:/vol/external01/%s", rel);
+    struct stat st;
+    return stat(p, &st) == 0;
+}
 
-static void load_config_in_eshop() {
-    static char text[0x1000];
+static void prepare_launch() {
+    load_config();
+    g_ini_inproc    = 1;
     g_bgm_applet[0] = '\0';
     g_bgm_sdrel[0]  = '\0';
-    if (!sd_begin(g_hookSd)) {
-        g_ini_inproc = -1;
-    } else {
-        if (sd_read_small(g_hookSd, INI_REL, text, sizeof(text)) > 0) {
-            Config cfg;
-            parse_config_text(text, cfg);
-            apply_config(cfg);
-            g_ini_inproc = 1;
-        }
+    {
         // Music: user's file on the SD (sd:<name>, or auto -> <season>.bfstm), else an applet stream.
         char rel[128];
         if (strncmp(g_cfg.bgm, "sd:", 3) == 0) {
             snprintf(rel, sizeof(rel), "%s/%s.bfstm", MUSIC_DIR_REL, g_cfg.bgm + 3);
-            if (sd_exists(g_hookSd, rel, nullptr)) snprintf(g_bgm_sdrel, sizeof(g_bgm_sdrel), "%s", rel);
+            if (sd_file_exists(rel)) snprintf(g_bgm_sdrel, sizeof(g_bgm_sdrel), "%s", rel);
         } else if (strcmp(g_cfg.bgm, "auto") == 0) {
             // <season>.bfstm in English; older Spanish names still work. Christmas falls back to
             // winter and Halloween to autumn when there is no file for them.
@@ -345,12 +347,11 @@ static void load_config_in_eshop() {
                 for (const char *name : row) {
                     if (!name) break;
                     snprintf(rel, sizeof(rel), "%s/%s.bfstm", MUSIC_DIR_REL, name);
-                    if (sd_exists(g_hookSd, rel, nullptr)) { snprintf(g_bgm_sdrel, sizeof(g_bgm_sdrel), "%s", rel); break; }
+                    if (sd_file_exists(rel)) { snprintf(g_bgm_sdrel, sizeof(g_bgm_sdrel), "%s", rel); break; }
                 }
                 break;
             }
         }
-        sd_end(g_hookSd);
     }
     if (!g_bgm_sdrel[0] && strncmp(g_cfg.bgm, "BGM_WOOD_", 9) == 0 && strcmp(g_cfg.bgm, "BGM_WOOD_MAIN") != 0) {
         snprintf(g_bgm_applet, sizeof(g_bgm_applet), "%s", g_cfg.bgm);
@@ -383,43 +384,15 @@ static void add_spot(uint32_t addr, int kind) {
     if (g_spots < MAX_SPOTS) { g_spot[g_spots] = addr; g_spot_kind[g_spots] = (uint8_t) kind; g_spots = g_spots + 1; }
 }
 
-// Is the server of the current launch really answering? Checked with a request to itself, at
-// most every 2 s (the state flag can say "running" for threads stuck on a dead socket).
-static OSTime g_probe_at = 0;
-static bool g_probe_ok = false;
-static bool server_ok() {
-    // While the eShop is closing, never open sockets from the file hooks (the socket library is
-    // being shut down) and never treat it as a new launch.
-    if (g_exit_at != 0 && OSTicksToMilliseconds(OSGetTime() - g_exit_at) < 15000) return true;
-    if (g_srv_state != 1) return false;
-    OSTime now = OSGetTime();
-    if (g_probe_at == 0 || OSTicksToMilliseconds(now - g_probe_at) > 2000) {
-        g_probe_ok = local_server_probe();
-        g_probe_at = OSGetTime();
-    }
-    return g_probe_ok;
-}
-
-// True when a remembered spot shows a new launch: the original URL is back (the applet was
-// loaded anew), or our old URL is still there while our server is not running (the applet was
-// kept in memory and started again without opening initial.oma).
-// Files the eShop opens while it starts (seen in the traces), never while it closes. When it
-// closes, the server stops answering while our URL is still in memory: without this the plugin
-// took the close for a new launch, set up a server on another port as the eShop shut down and
-// left that address for the next launch, which then loaded forever.
-static bool startup_file(const char *path) {
-    return strstr(path, "content/initial.oma") || strstr(path, "content/preload.oma") ||
-           strstr(path, "content/mvplayer.ini") || strstr(path, "browser/effective_tld_names.dat");
-}
-
-static bool fresh_launch(const char *path) {
-    bool starting = startup_file(path);
+// True when a remembered spot holds the original URL again: the applet was loaded anew without
+// opening initial.oma. Only used once per eShop instance (see after_open), because the original
+// URL also reappears while the eShop closes.
+static bool original_url_back() {
     for (int i = 0; i < g_spots; i++) {
         if (g_spot_kind[i] != 0) continue;
         const void *a = (const void *) g_spot[i];
         if (memcmp(a, URL_PRETENDO, URL_SIZE) == 0) return true;
         if (g_cfg.override_nintendo && memcmp(a, URL_NINTENDO, URL_SIZE) == 0) return true;
-        if (starting && g_url_written[0] && memcmp(a, g_url_written, URL_SIZE) == 0 && !server_ok()) return true;
     }
     return false;
 }
@@ -513,98 +486,63 @@ static const char *bgm_redirect(FSClient *client, const char *path, char *out, s
     return out;
 }
 
-// Trace of the files the eShop opens (wiiu/eshop-u-trace.txt). The hooks only copy the path to
-// memory (no file I/O there: an FS call from inside an FS hook or the FS callback thread can
-// hang the eShop); a separate thread writes the text to the SD a few seconds later.
-static SdSession g_traceSd;
+// Trace of the files the eShop opens (wiiu/eshop-u-trace.txt). Only in memory: the Wii U Menu
+// writes it to the SD when it gets the screen back (nothing is written from inside the eShop).
 static char g_trace[0x1400];
 static volatile int g_traceLen = 0, g_traceN = 0;
-static OSTime g_traceLast = 0, g_traceThreadAt = 0;
-static OSThread g_traceThread __attribute__((aligned(16)));
-static uint8_t g_traceStack[0x4000] __attribute__((aligned(16)));
-
-static int trace_writer(int, const char **) {
-    for (int i = 0; i < 3; i++) {
-        OSSleepTicks(OSMillisecondsToTicks(i == 0 ? 5000 : 10000));
-        int len = g_traceLen;
-        if (sd_begin(g_traceSd)) {
-            sd_write_small(g_traceSd, "wiiu/eshop-u-trace.txt", g_trace, len < (int) sizeof(g_traceSd.buf) ? len : (int) sizeof(g_traceSd.buf));
-            sd_end(g_traceSd);
-        }
-    }
-    return 0;
-}
+static OSTime g_traceLast = 0;
+static volatile uint32_t g_traceSerial = 0;
 
 static void trace_open(const char *path, char kind) {
-    if (!path || strstr(path, "wiiu/eshop-u")) return; // our own SD files also pass through these hooks
+    if (!path || strstr(path, "wiiu/eshop-u")) return;
     OSTime now = OSGetTime();
-    if (g_traceLast == 0 || OSTicksToMilliseconds(now - g_traceLast) > 8000) {
+    if (g_traceLast == 0 || OSTicksToMilliseconds(now - g_traceLast) > 8000) { // a new burst of opens
         g_traceLen = 0;
         g_traceN   = 0;
         g_trace[0] = 0;
-        // one writer thread per launch (a previous one is done after 25 s), and only when the
-        // eShop is starting: a thread started while it closes kept writing to the SD inside the
-        // closing applet, and the next launch then froze on the Wii U loading screen.
-        if (startup_file(path) && (g_traceThreadAt == 0 || OSTicksToMilliseconds(now - g_traceThreadAt) > 30000)) {
-            g_traceThreadAt = now;
-            memset(&g_traceThread, 0, sizeof(g_traceThread));
-            if (OSCreateThread(&g_traceThread, trace_writer, 0, nullptr, g_traceStack + sizeof(g_traceStack), sizeof(g_traceStack), 28,
-                               (OSThreadAttributes) (OS_THREAD_ATTRIB_AFFINITY_ANY | OS_THREAD_ATTRIB_DETACHED))) {
-                OSResumeThread(&g_traceThread);
-            }
-        }
     }
     g_traceLast = now;
-    if (++g_traceN > 48) return;
+    g_traceN = g_traceN + 1;
+    if (g_traceN > 64) return;
     OSCalendarTime ct;
     OSTicksToCalendarTime(now, &ct);
     int len = g_traceLen;
-    int n = snprintf(g_trace + len, sizeof(g_trace) - len, "[%02d:%02d:%02d.%03d] %c %s srv=%d\n", ct.tm_hour, ct.tm_min,
-                     ct.tm_sec, ct.tm_msec, kind, path, g_srv_state);
-    if (n > 0 && len + n < (int) sizeof(g_trace)) g_traceLen = len + n;
+    int n = snprintf(g_trace + len, sizeof(g_trace) - len, "[%02d:%02d:%02d.%03d] %c %s srv=%d inst=%u\n", ct.tm_hour, ct.tm_min,
+                     ct.tm_sec, ct.tm_msec, kind, path, g_srv_state, (unsigned) g_es_instance);
+    if (n > 0 && len + n < (int) sizeof(g_trace)) {
+        g_traceLen    = len + n;
+        g_traceSerial = g_traceSerial + 1;
+    }
 }
 
-static OSTime g_open_time = 0;  // last time after_open started a launch
-static OSTime g_initial_at = 0; // last launch started by initial.oma
+static OSTime g_initial_at = 0;          // last launch started by initial.oma
+static volatile uint32_t g_setup_inst = 0; // eShop instance in which the last launch was set up
 
+// A launch is set up:
+//   - on initial.oma, which only a real start opens (the sync/async pair of the same open, a few
+//     ms apart, counts once);
+//   - or, once per eShop instance, when the original URL is back in memory (a start that did not
+//     open initial.oma). The instance changes only when the Wii U Menu gets the screen back, so
+//     the files the eShop opens while it closes can no longer look like a new launch.
+// Everything done here runs inside the eShop's own FSOpenFile call: no SD access, no waiting.
 static void after_open(const char *path) {
-    // Any open variant and path form ("vol/content/initial.oma", "/vol/content/initial.oma").
-    // Skipped for 30 s after a launch was set up while its server runs (a reopen in the same launch).
-    // Also on ANY file when a remembered spot holds the original URL again: some launches never
-    // open initial.oma, and then the page was never redirected (error 111-1007).
-    if (!path || g_scanning || local_server_own_thread() || OSGetCurrentThread() == &g_traceThread) return;
-    // While the eShop closes it opens almost the same files as when it starts (mvplayer.ini,
-    // preload.oma, the icon database) and its original URL shows up again in memory. For 20 s
-    // after our server saw it close, only initial.oma (opened by a real start) counts.
-    if (g_srv_down_at != 0 && OSTicksToMilliseconds(OSGetTime() - g_srv_down_at) < 20000 &&
-        !strstr(path, "content/initial.oma"))
-        return;
-    // closing: only a real new start (initial.oma) counts
+    if (!path || g_scanning || local_server_own_thread()) return;
     bool initial = strstr(path, "content/initial.oma") != nullptr;
-    if (g_exit_at != 0 && OSTicksToMilliseconds(OSGetTime() - g_exit_at) < 15000) {
-        if (!initial) return;
-        g_exit_at = 0;
-    }
-    // initial.oma is only opened by a real start, so it ALWAYS gets a new server and a new URL,
-    // whatever is left from before (a server set up while the eShop closed looks alive for a
-    // while but dies with it: a quick reopen then loaded forever). Only the sync/async pair of
-    // the same open, a few ms apart, is skipped.
     if (initial && g_initial_at != 0 && OSTicksToMilliseconds(OSGetTime() - g_initial_at) < 3000) return;
-    bool fresh = !initial && g_spots > 0 && (g_open_time == 0 || OSTicksToMilliseconds(OSGetTime() - g_open_time) > 5000) &&
-                 fresh_launch(path);
+    bool fresh = !initial && g_setup_inst != g_es_instance && g_spots > 0 && original_url_back();
+    // initial.oma means a new eShop process. If the Wii U Menu did not report a close since the
+    // last setup (its hook did not run), everything from before belongs to a dead process anyway.
+    if (initial && g_setup_inst == g_es_instance) local_server_on_applet_closed();
     if (fresh || initial) {
-        g_open_time = OSGetTime();
-        if (initial) {
-            g_initial_at  = g_open_time;
-            g_srv_down_at = 0;
-        }
+        if (initial) g_initial_at = OSGetTime();
+        g_setup_inst = g_es_instance;
         g_scanning = true;
         diag_reset();
-        diag("eShop abierta (eShop-U v1.1.11) por %s", fresh ? "URL original en memoria" : "initial.oma");
-        load_config_in_eshop();
-        diag("ini: %s | SD mount=%d mocha=%d | servidor=%s | bgm=%s | musica SD=%s | stream applet=%s",
-             g_ini_inproc == 1 ? "leido" : (g_ini_inproc == -1 ? "SD no accesible" : "no leido"), g_sd_mount_status,
-             g_sd_mocha_status, g_cfg.host, g_cfg.bgm, g_bgm_sdrel[0] ? g_bgm_sdrel : "-", g_bgm_applet[0] ? g_bgm_applet : "-");
+        diag("eShop abierta (eShop-U v1.2.0) por %s, instancia %u", fresh ? "URL original en memoria" : "initial.oma",
+             (unsigned) g_es_instance);
+        diag("ini (leido en el menu): %s | servidor=%s | bgm=%s | musica SD=%s | stream applet=%s",
+             g_ini_inproc == 1 ? "si" : "no", g_cfg.host, g_cfg.bgm, g_bgm_sdrel[0] ? g_bgm_sdrel : "-",
+             g_bgm_applet[0] ? g_bgm_applet : "-");
         if (g_ready && g_cfg.enabled) {
             g_hit_url_p    = 0;
             g_hit_url_n    = 0;
@@ -632,7 +570,6 @@ static void after_open(const char *path) {
             OSReport("[eShop-U] url(pretendo)=%u url(nintendo)=%u allow(pretendo)=%u allow(nintendo)=%u fail=%u (%u ms)\n",
                      g_hit_url_p, g_hit_url_n, g_hit_allow_p, g_hit_allow_n, g_write_fail, g_scan_ms);
             local_server_start();
-            g_probe_at = 0;
         }
         g_runs     = g_runs + 1;
         g_scanning = false;
@@ -670,6 +607,38 @@ WUPS_MUST_REPLACE_FOR_PROCESS(FSOpenFile_eShop, WUPS_LOADER_LIBRARY_COREINIT, FS
 WUPS_MUST_REPLACE_FOR_PROCESS(FSOpenFileAsync_eShop, WUPS_LOADER_LIBRARY_COREINIT, FSOpenFileAsync, WUPS_FP_TARGET_PROCESS_ESHOP);
 WUPS_MUST_REPLACE_FOR_PROCESS(FSOpenFileEx_eShop, WUPS_LOADER_LIBRARY_COREINIT, FSOpenFileEx, WUPS_FP_TARGET_PROCESS_ESHOP);
 
+// Self-healing: when the eShop's browser connects to our local address and no server of this
+// eShop instance is running (a start that was not detected, or a server that died), the server
+// is started right there, before the connection goes through. The page URL always points at
+// 127.0.0.1:<port>, so with this the page can never wait for a server that does not exist.
+DECL_FUNCTION(int, connect_eShop, int s, const struct sockaddr *addr, socklen_t len) {
+    if (addr && len >= (socklen_t) sizeof(struct sockaddr_in) && strncmp(g_url_written, "http://127.0.0.1", 16) == 0 &&
+        !g_scanning && !local_server_own_thread()) {
+        const struct sockaddr_in *a = (const struct sockaddr_in *) addr;
+        if (a->sin_family == AF_INET && a->sin_addr.s_addr == htonl(INADDR_LOOPBACK) && ntohs(a->sin_port) == local_server_port() &&
+            !local_server_alive()) {
+            local_server_heal(ntohs(a->sin_port));
+        }
+    }
+    return real_connect_eShop(s, addr, len);
+}
+
+// The eShop shuts its sockets down when it closes: stop our server first, so no worker is left
+// using a library that is going away.
+DECL_FUNCTION(void, socket_lib_finish_eShop) {
+    local_server_closing();
+    real_socket_lib_finish_eShop();
+}
+
+DECL_FUNCTION(void, socket_lib_init_eShop) {
+    real_socket_lib_init_eShop();
+    if (!local_server_own_thread() && !g_scanning) local_server_reopened();
+}
+
+WUPS_MUST_REPLACE_FOR_PROCESS(connect_eShop, WUPS_LOADER_LIBRARY_NSYSNET, connect, WUPS_FP_TARGET_PROCESS_ESHOP);
+WUPS_MUST_REPLACE_FOR_PROCESS(socket_lib_finish_eShop, WUPS_LOADER_LIBRARY_NSYSNET, socket_lib_finish, WUPS_FP_TARGET_PROCESS_ESHOP);
+WUPS_MUST_REPLACE_FOR_PROCESS(socket_lib_init_eShop, WUPS_LOADER_LIBRARY_NSYSNET, socket_lib_init, WUPS_FP_TARGET_PROCESS_ESHOP);
+
 // ---------------------------------------------------------------------------
 // Lifecycle
 // ---------------------------------------------------------------------------
@@ -678,9 +647,8 @@ static void flush_eshop_results() {
     g_logged_runs = g_runs;
     log_line("eShop abierta: url_pretendo=%u url_nintendo=%u allow_pretendo=%u allow_nintendo=%u fallos=%u (%u ms)",
              g_hit_url_p, g_hit_url_n, g_hit_allow_p, g_hit_allow_n, g_write_fail, g_scan_ms);
-    log_line("  ini en la eShop: %s | SD mount=%d mocha=%d | servidor local=%d (puerto %d)",
-             g_ini_inproc == 1 ? "leido" : (g_ini_inproc == -1 ? "SD no accesible" : "no leido"),
-             g_sd_mount_status, g_sd_mocha_status, g_srv_state, LOCAL_PORT);
+    log_line("  ini leido en el menu: %s | servidor local=%d (puerto %d)", g_ini_inproc == 1 ? "si" : "no", g_srv_state,
+             local_server_port());
     log_line("  Musica: bgm=%s temporada=%s, stream principal abierto %u veces, redirigido %u%s%s", g_cfg.bgm, season_now(),
              g_bgm_seen, g_bgm_redirect, g_bgm_redirect ? " -> " : "", g_bgm_redirect ? g_bgm_path : "");
     if (g_hit_url_p == 0 && g_hit_url_n == 0) {
@@ -769,7 +737,7 @@ static WUPSConfigAPICallbackStatus cfg_open(WUPSConfigCategoryHandle root) {
           WUPSCONFIG_API_RESULT_SUCCESS;
     ok &= WUPSConfigItemBoolean_AddToCategory(root, "rebuild", "Volver a leer los juegos instalados al cerrar", false, false, cb_rebuild) ==
           WUPSCONFIG_API_RESULT_SUCCESS;
-    WUPSConfigItemStub_AddToCategory(root, "eShop-U v1.1.11 - mas opciones en la tienda: Configuracion");
+    WUPSConfigItemStub_AddToCategory(root, "eShop-U v1.2.0 - mas opciones en la tienda: Configuracion");
     return ok ? WUPSCONFIG_API_CALLBACK_RESULT_SUCCESS : WUPSCONFIG_API_CALLBACK_RESULT_ERROR;
 }
 
@@ -803,24 +771,67 @@ static void cfg_close() {
 }
 
 INITIALIZE_PLUGIN() {
-    log_line("==== eShop-U v1.1.11 cargado ====");
+    log_line("==== eShop-U v1.2.0 cargado ====");
     load_config();
     NotificationModule_InitLibrary();
     WUPSConfigAPIOptionsV1 opts = {.name = "eShop-U"};
     if (WUPSConfigAPI_Init(opts, cfg_open, cfg_close) != WUPSCONFIG_API_RESULT_SUCCESS) log_line("menu de configuracion: no disponible");
 }
 
+static bool is_wii_u_menu() { return (OSGetTitleID() & 0xFFFFFFFFFFFFF0FFull) == 0x0005001010040000ull; }
+
+// Writes the diag and trace of the last eShop launch to the SD. Only from the Wii U Menu, once
+// the eShop is gone: nothing can cut these writes in the middle any more.
+static uint32_t g_diagSaved = 0, g_traceSaved = 0;
+static void save_eshop_files() {
+    int len = 0;
+    uint32_t serial = 0;
+    const char *t = diag_text(&len, &serial);
+    if (serial != g_diagSaved && len > 0) {
+        FILE *f = fopen("fs:/vol/external01/wiiu/eshop-u-diag.txt", "w");
+        if (f) { fwrite(t, 1, (size_t) len, f); fclose(f); }
+        g_diagSaved = serial;
+    }
+    if (g_traceSerial != g_traceSaved && g_traceLen > 0) {
+        FILE *f = fopen("fs:/vol/external01/wiiu/eshop-u-trace.txt", "w");
+        if (f) { fwrite(g_trace, 1, (size_t) g_traceLen, f); fclose(f); }
+        g_traceSaved = g_traceSerial;
+    }
+}
+
 ON_APPLICATION_START() {
-    g_exit_at = 0;
     flush_eshop_results();
     log_line("App: %016llX", OSGetTitleID());
-    load_config(); // pick up ini edits made over FTP
-    if ((OSGetTitleID() & 0xFFFFFFFFFFFFF0FFull) == 0x0005001010040000ull) { // Wii U Menu
+    if (is_wii_u_menu()) {
+        prepare_launch(); // ini + music for the next eShop launch
+        save_eshop_files();
         int n = local_server_cache_mii();
         log_line("Mii copiado para la eShop: %d | juegos guardados la vez anterior: %d", n, g_cache_result);
         local_server_cache_titles();
         news_watch_start();
+    } else {
+        load_config(); // pick up ini edits made over FTP
     }
+}
+
+// The Wii U Menu gives the screen to an applet (the eShop, HOME Menu...). Nothing is written here:
+// the menu's own background work just pauses until it gets the screen back.
+ON_RELEASE_FOREGROUND() {
+    if (!is_wii_u_menu()) return;
+    news_watch_pause(true);
+}
+
+// The Wii U Menu has the screen again: the applet closed, and its process with it. Every thread
+// and socket it had is gone, so the next eShop launch starts from a clean state.
+ON_ACQUIRED_FOREGROUND() {
+    if (!is_wii_u_menu()) return;
+    uint32_t before = g_es_instance;
+    local_server_on_applet_closed();
+    flush_eshop_results();
+    save_eshop_files();
+    prepare_launch();
+    log_line("Menu de Wii U recupera la pantalla: applet cerrado (instancia %u -> %u)", (unsigned) before, (unsigned) g_es_instance);
+    news_watch_pause(false);
 }
 
 ON_APPLICATION_REQUESTS_EXIT() {

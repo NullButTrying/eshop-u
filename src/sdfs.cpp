@@ -5,6 +5,7 @@
 #include <mocha/mocha.h>
 
 #include <coreinit/mutex.h>
+#include <coreinit/thread.h>
 
 #include <cstdarg>
 #include <cstdio>
@@ -254,22 +255,35 @@ int sd_read_abs(SdSession &s, const char *absPath, void *alignedBuf, int max) {
 }
 
 // ---------------------------------------------------------------------------
-static OSMutex s_diagMutex;
-static SdSession s_diagSd;
+// Diagnostics stay in memory only: the eShop can be killed at any instant, and an SD write cut
+// that way froze the next launch on the Wii U loading screen. The Wii U Menu writes the text to
+// wiiu/eshop-u-diag.txt when it gets the screen back (diag_text).
+// A tiny spin lock instead of an OSMutex: a thread killed with the eShop can leave it held, and
+// diag_reset simply clears it on the next launch.
+static volatile int s_diagLock = 0;
 static char s_diagText[0x1800];
 static int s_diagLen = 0;
-
-volatile bool g_diag_quiet = false;
+static volatile uint32_t s_diagSerial = 0; // changes on every new line
 
 void diag_reset() {
-    g_diag_quiet = false;
-    OSInitMutex(&s_diagMutex);
+    __atomic_store_n(&s_diagLock, 0, __ATOMIC_SEQ_CST);
     s_diagLen     = 0;
     s_diagText[0] = '\0';
+    s_diagSerial  = s_diagSerial + 1;
+}
+
+const char *diag_text(int *len, uint32_t *serial) {
+    if (len) *len = s_diagLen;
+    if (serial) *serial = s_diagSerial;
+    return s_diagText;
 }
 
 void diag(const char *fmt, ...) {
-    OSLockMutex(&s_diagMutex);
+    for (int i = 0; __atomic_exchange_n(&s_diagLock, 1, __ATOMIC_SEQ_CST); i++) {
+        if (i > 200) return; // never block a caller for a log line
+        OSSleepTicks(OSMillisecondsToTicks(1));
+    }
+    if (s_diagLen > (int) sizeof(s_diagText) - 200) { __atomic_store_n(&s_diagLock, 0, __ATOMIC_SEQ_CST); return; } // full
     OSCalendarTime ct;
     OSTicksToCalendarTime(OSGetTime(), &ct);
     int n = snprintf(s_diagText + s_diagLen, sizeof(s_diagText) - s_diagLen, "[%02d:%02d:%02d] ", ct.tm_hour, ct.tm_min, ct.tm_sec);
@@ -281,9 +295,6 @@ void diag(const char *fmt, ...) {
     if (n > 0) s_diagLen += n < (int) sizeof(s_diagText) - s_diagLen - 2 ? n : (int) sizeof(s_diagText) - s_diagLen - 2;
     s_diagText[s_diagLen++] = '\n';
     s_diagText[s_diagLen]   = '\0';
-    if (!g_diag_quiet && sd_begin(s_diagSd)) {
-        sd_write_small(s_diagSd, "wiiu/eshop-u-diag.txt", s_diagText, s_diagLen < (int) sizeof(s_diagSd.buf) ? s_diagLen : (int) sizeof(s_diagSd.buf));
-        sd_end(s_diagSd);
-    }
-    OSUnlockMutex(&s_diagMutex);
+    s_diagSerial            = s_diagSerial + 1;
+    __atomic_store_n(&s_diagLock, 0, __ATOMIC_SEQ_CST);
 }
