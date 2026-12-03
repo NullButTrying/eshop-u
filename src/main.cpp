@@ -50,7 +50,7 @@
 
 WUPS_PLUGIN_NAME("eShop-U");
 WUPS_PLUGIN_DESCRIPTION("Native eShop applet with custom content");
-WUPS_PLUGIN_VERSION("v1.1.6");
+WUPS_PLUGIN_VERSION("v1.1.7");
 WUPS_PLUGIN_AUTHOR("eithancrea");
 WUPS_PLUGIN_LICENSE("MIT");
 
@@ -542,8 +542,10 @@ static void trace_open(const char *path, char kind) {
         g_traceLen = 0;
         g_traceN   = 0;
         g_trace[0] = 0;
-        // one writer thread per launch (a previous one is done after 25 s)
-        if (g_traceThreadAt == 0 || OSTicksToMilliseconds(now - g_traceThreadAt) > 30000) {
+        // one writer thread per launch (a previous one is done after 25 s), and only when the
+        // eShop is starting: a thread started while it closes kept writing to the SD inside the
+        // closing applet, and the next launch then froze on the Wii U loading screen.
+        if (startup_file(path) && (g_traceThreadAt == 0 || OSTicksToMilliseconds(now - g_traceThreadAt) > 30000)) {
             g_traceThreadAt = now;
             memset(&g_traceThread, 0, sizeof(g_traceThread));
             if (OSCreateThread(&g_traceThread, trace_writer, 0, nullptr, g_traceStack + sizeof(g_traceStack), sizeof(g_traceStack), 28,
@@ -574,9 +576,10 @@ static void after_open(const char *path) {
         if (g_exit_at == 0) g_exit_at = OSGetTime();
         return;
     }
-    // closing: only a real new start (initial.oma) counts
+    // closing: only a file of a real new start counts (a quick reopen of an applet kept in
+    // memory may skip initial.oma)
     if (g_exit_at != 0 && OSTicksToMilliseconds(OSGetTime() - g_exit_at) < 15000) {
-        if (!strstr(path, "content/initial.oma")) return;
+        if (!startup_file(path)) return;
         g_exit_at = 0;
     }
     bool fresh = g_spots > 0 && (g_open_time == 0 || OSTicksToMilliseconds(OSGetTime() - g_open_time) > 5000) && fresh_launch(path);
@@ -585,7 +588,7 @@ static void after_open(const char *path) {
         g_open_time = OSGetTime();
         g_scanning = true;
         diag_reset();
-        diag("eShop abierta (eShop-U v1.1.6) por %s", fresh ? "URL original en memoria" : "initial.oma");
+        diag("eShop abierta (eShop-U v1.1.7) por %s", fresh ? "URL original en memoria" : "initial.oma");
         load_config_in_eshop();
         diag("ini: %s | SD mount=%d mocha=%d | servidor=%s | bgm=%s | musica SD=%s | stream applet=%s",
              g_ini_inproc == 1 ? "leido" : (g_ini_inproc == -1 ? "SD no accesible" : "no leido"), g_sd_mount_status,
@@ -754,7 +757,7 @@ static WUPSConfigAPICallbackStatus cfg_open(WUPSConfigCategoryHandle root) {
           WUPSCONFIG_API_RESULT_SUCCESS;
     ok &= WUPSConfigItemBoolean_AddToCategory(root, "rebuild", "Volver a leer los juegos instalados al cerrar", false, false, cb_rebuild) ==
           WUPSCONFIG_API_RESULT_SUCCESS;
-    WUPSConfigItemStub_AddToCategory(root, "eShop-U v1.1.6 - mas opciones en la tienda: Configuracion");
+    WUPSConfigItemStub_AddToCategory(root, "eShop-U v1.1.7 - mas opciones en la tienda: Configuracion");
     return ok ? WUPSCONFIG_API_CALLBACK_RESULT_SUCCESS : WUPSCONFIG_API_CALLBACK_RESULT_ERROR;
 }
 
@@ -788,7 +791,7 @@ static void cfg_close() {
 }
 
 INITIALIZE_PLUGIN() {
-    log_line("==== eShop-U v1.1.6 cargado ====");
+    log_line("==== eShop-U v1.1.7 cargado ====");
     load_config();
     NotificationModule_InitLibrary();
     WUPSConfigAPIOptionsV1 opts = {.name = "eShop-U"};

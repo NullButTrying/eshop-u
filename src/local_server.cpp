@@ -492,7 +492,7 @@ static void handle_ping(int c) {
         sd_end(s_srvSd);
     }
     snprintf(j, sizeof(j),
-             "{\"v\":\"1.1.6\",\"server\":\"%s\",\"port\":%d,\"user\":\"%s\",\"proxy\":%d,\"sd\":%d,\"mount\":%d,\"mocha\":%d,\"bgm\":\"%s\",\"season\":\"%s\",\"music\":[%s],\"nmusic\":%d,\"dl\":%d}",
+             "{\"v\":\"1.1.7\",\"server\":\"%s\",\"port\":%d,\"user\":\"%s\",\"proxy\":%d,\"sd\":%d,\"mount\":%d,\"mocha\":%d,\"bgm\":\"%s\",\"season\":\"%s\",\"music\":[%s],\"nmusic\":%d,\"dl\":%d}",
              g_cfg.host, g_cfg.port, s_user, s_proxy ? 1 : 0, sd ? 1 : 0, g_sd_mount_status, g_sd_mocha_status, g_cfg.bgm, season_now(), music, count, s_dlState);
     reply_json(c, j);
 }
@@ -1440,7 +1440,7 @@ static void serve_loop(int slot, int gen, int ls) {
         if (s_stopping) { g_srv_state = 0; break; }
         static int s_acceptErr = 0;
         int e = RPLWRAP(socketlasterr)();
-        if (s_acceptErr++ < 3) diag("servidor: accept fallo (%d) hilo %d", e, slot);
+        if (e != 50 && s_acceptErr++ < 3) diag("servidor: accept fallo (%d) hilo %d", e, slot); // 50: closing, no SD writes
         if (++bad >= 10) { // the eShop is closing (socket library gone): this launch is over
             g_srv_state = 0;
             break;
