@@ -50,7 +50,7 @@
 
 WUPS_PLUGIN_NAME("eShop-U");
 WUPS_PLUGIN_DESCRIPTION("Native eShop applet with custom content");
-WUPS_PLUGIN_VERSION("v1.1.5");
+WUPS_PLUGIN_VERSION("v1.1.6");
 WUPS_PLUGIN_AUTHOR("eithancrea");
 WUPS_PLUGIN_LICENSE("MIT");
 
@@ -403,13 +403,23 @@ static bool server_ok() {
 // True when a remembered spot shows a new launch: the original URL is back (the applet was
 // loaded anew), or our old URL is still there while our server is not running (the applet was
 // kept in memory and started again without opening initial.oma).
-static bool fresh_launch() {
+// Files the eShop opens while it starts (seen in the traces), never while it closes. When it
+// closes, the server stops answering while our URL is still in memory: without this the plugin
+// took the close for a new launch, set up a server on another port as the eShop shut down and
+// left that address for the next launch, which then loaded forever.
+static bool startup_file(const char *path) {
+    return strstr(path, "content/initial.oma") || strstr(path, "content/preload.oma") ||
+           strstr(path, "content/mvplayer.ini") || strstr(path, "browser/effective_tld_names.dat");
+}
+
+static bool fresh_launch(const char *path) {
+    bool starting = startup_file(path);
     for (int i = 0; i < g_spots; i++) {
         if (g_spot_kind[i] != 0) continue;
         const void *a = (const void *) g_spot[i];
         if (memcmp(a, URL_PRETENDO, URL_SIZE) == 0) return true;
         if (g_cfg.override_nintendo && memcmp(a, URL_NINTENDO, URL_SIZE) == 0) return true;
-        if (g_url_written[0] && memcmp(a, g_url_written, URL_SIZE) == 0 && !server_ok()) return true;
+        if (starting && g_url_written[0] && memcmp(a, g_url_written, URL_SIZE) == 0 && !server_ok()) return true;
     }
     return false;
 }
@@ -559,19 +569,23 @@ static void after_open(const char *path) {
     // Skipped for 30 s after a launch was set up while its server runs (a reopen in the same launch).
     // Also on ANY file when a remembered spot holds the original URL again: some launches never
     // open initial.oma, and then the page was never redirected (error 111-1007).
-    if (!path || g_scanning || local_server_own_thread()) return;
+    if (!path || g_scanning || local_server_own_thread() || OSGetCurrentThread() == &g_traceThread) return;
+    if (strstr(path, "BaristaIconDataBase")) { // the Wii U Menu is coming back: the eShop is closing
+        if (g_exit_at == 0) g_exit_at = OSGetTime();
+        return;
+    }
     // closing: only a real new start (initial.oma) counts
     if (g_exit_at != 0 && OSTicksToMilliseconds(OSGetTime() - g_exit_at) < 15000) {
         if (!strstr(path, "content/initial.oma")) return;
         g_exit_at = 0;
     }
-    bool fresh = g_spots > 0 && (g_open_time == 0 || OSTicksToMilliseconds(OSGetTime() - g_open_time) > 5000) && fresh_launch();
+    bool fresh = g_spots > 0 && (g_open_time == 0 || OSTicksToMilliseconds(OSGetTime() - g_open_time) > 5000) && fresh_launch(path);
     if (fresh || (strstr(path, "content/initial.oma") &&
         !(g_open_time != 0 && OSTicksToMilliseconds(OSGetTime() - g_open_time) < 30000 && server_ok()))) {
         g_open_time = OSGetTime();
         g_scanning = true;
         diag_reset();
-        diag("eShop abierta (eShop-U v1.1.5) por %s", fresh ? "URL original en memoria" : "initial.oma");
+        diag("eShop abierta (eShop-U v1.1.6) por %s", fresh ? "URL original en memoria" : "initial.oma");
         load_config_in_eshop();
         diag("ini: %s | SD mount=%d mocha=%d | servidor=%s | bgm=%s | musica SD=%s | stream applet=%s",
              g_ini_inproc == 1 ? "leido" : (g_ini_inproc == -1 ? "SD no accesible" : "no leido"), g_sd_mount_status,
@@ -740,7 +754,7 @@ static WUPSConfigAPICallbackStatus cfg_open(WUPSConfigCategoryHandle root) {
           WUPSCONFIG_API_RESULT_SUCCESS;
     ok &= WUPSConfigItemBoolean_AddToCategory(root, "rebuild", "Volver a leer los juegos instalados al cerrar", false, false, cb_rebuild) ==
           WUPSCONFIG_API_RESULT_SUCCESS;
-    WUPSConfigItemStub_AddToCategory(root, "eShop-U v1.1.5 - mas opciones en la tienda: Configuracion");
+    WUPSConfigItemStub_AddToCategory(root, "eShop-U v1.1.6 - mas opciones en la tienda: Configuracion");
     return ok ? WUPSCONFIG_API_CALLBACK_RESULT_SUCCESS : WUPSCONFIG_API_CALLBACK_RESULT_ERROR;
 }
 
@@ -774,7 +788,7 @@ static void cfg_close() {
 }
 
 INITIALIZE_PLUGIN() {
-    log_line("==== eShop-U v1.1.5 cargado ====");
+    log_line("==== eShop-U v1.1.6 cargado ====");
     load_config();
     NotificationModule_InitLibrary();
     WUPSConfigAPIOptionsV1 opts = {.name = "eShop-U"};
