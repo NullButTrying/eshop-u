@@ -13,6 +13,23 @@ your installed games, news and reviews, with the look of the original store.
 > Unofficial project, not affiliated with Nintendo. It does not sell or download commercial games;
 > purchases use a simulated balance.
 
+## Screenshots
+
+Photos of eShop-U running on a Wii U GamePad.
+
+<p align="center">
+  <img src="docs/screenshots/gamepad.jpg" alt="eShop-U on the Wii U GamePad" width="640">
+</p>
+
+| | |
+|:---:|:---:|
+| <img src="docs/screenshots/home.jpg" alt="Home" width="400"> | <img src="docs/screenshots/categories.jpg" alt="Categories" width="400"> |
+| **Home:** "Welcome to eShop-U", with featured Aroma plugins and homebrew apps. | **Categories:** Most downloaded, New Releases, For Aroma, Games and more. |
+| <img src="docs/screenshots/charts.jpg" alt="Most downloaded" width="400"> | <img src="docs/screenshots/my-menu.jpg" alt="My Menu" width="400"> |
+| **Search and charts:** Homebrew App Store apps with ratings, downloads and author. | **My Menu:** your Mii and account, simulated balance, wish list, ratings and history. |
+| <img src="docs/screenshots/add-funds.jpg" alt="Add Funds" width="400"> | |
+| **Add Funds:** a simulation only. No real money is charged, and real card numbers are refused. | |
+
 ## What it does
 
 - Opens the native eShop applet (through Pretendo) and shows the eShop-U store instead of the error.
