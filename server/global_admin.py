@@ -20,6 +20,7 @@ This is not the per-store portal: each store owner manages their own server at /
 server/shop_server.py.
 """
 
+import hashlib
 import json
 import os
 import shutil
@@ -97,7 +98,9 @@ def build():
     c = admin.catalog()
     c["site"] = SITE
     admin.write_json(os.path.join(OUT, "catalog.json"), c)
-    g = {"site": SITE, "title": c.get("title", "eShop-U"), "items": c.get("items", []),
+    rev = hashlib.sha1(json.dumps([[n.get("title"), n.get("date"), n.get("body")] for n in c.get("news", [])],
+                                  ensure_ascii=False).encode("utf-8")).hexdigest()[:16]
+    g = {"news_rev": rev, "site": SITE, "title": c.get("title", "eShop-U"), "items": c.get("items", []),
          "featured": c.get("featured", []), "news": c.get("news", [])}
     if c.get("notice"):
         g["notice"] = c["notice"]

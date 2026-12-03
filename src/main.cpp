@@ -23,6 +23,7 @@
 
 #include "config.h"
 #include "local_server.h"
+#include "news_watch.h"
 #include "sdfs.h"
 
 #include <wups.h>
@@ -49,7 +50,7 @@
 
 WUPS_PLUGIN_NAME("eShop-U");
 WUPS_PLUGIN_DESCRIPTION("Native eShop applet with custom content");
-WUPS_PLUGIN_VERSION("v1.1.0");
+WUPS_PLUGIN_VERSION("v1.1.1");
 WUPS_PLUGIN_AUTHOR("eithancrea");
 WUPS_PLUGIN_LICENSE("MIT");
 
@@ -570,7 +571,7 @@ static void after_open(const char *path) {
         g_open_time = OSGetTime();
         g_scanning = true;
         diag_reset();
-        diag("eShop abierta (eShop-U v1.1.0) por %s", fresh ? "URL original en memoria" : "initial.oma");
+        diag("eShop abierta (eShop-U v1.1.1) por %s", fresh ? "URL original en memoria" : "initial.oma");
         load_config_in_eshop();
         diag("ini: %s | SD mount=%d mocha=%d | servidor=%s | bgm=%s | musica SD=%s | stream applet=%s",
              g_ini_inproc == 1 ? "leido" : (g_ini_inproc == -1 ? "SD no accesible" : "no leido"), g_sd_mount_status,
@@ -739,7 +740,7 @@ static WUPSConfigAPICallbackStatus cfg_open(WUPSConfigCategoryHandle root) {
           WUPSCONFIG_API_RESULT_SUCCESS;
     ok &= WUPSConfigItemBoolean_AddToCategory(root, "rebuild", "Volver a leer los juegos instalados al cerrar", false, false, cb_rebuild) ==
           WUPSCONFIG_API_RESULT_SUCCESS;
-    WUPSConfigItemStub_AddToCategory(root, "eShop-U v1.1.0 - mas opciones en la tienda: Configuracion");
+    WUPSConfigItemStub_AddToCategory(root, "eShop-U v1.1.1 - mas opciones en la tienda: Configuracion");
     return ok ? WUPSCONFIG_API_CALLBACK_RESULT_SUCCESS : WUPSCONFIG_API_CALLBACK_RESULT_ERROR;
 }
 
@@ -773,7 +774,7 @@ static void cfg_close() {
 }
 
 INITIALIZE_PLUGIN() {
-    log_line("==== eShop-U v1.1.0 cargado ====");
+    log_line("==== eShop-U v1.1.1 cargado ====");
     load_config();
     NotificationModule_InitLibrary();
     WUPSConfigAPIOptionsV1 opts = {.name = "eShop-U"};
@@ -789,14 +790,17 @@ ON_APPLICATION_START() {
         int n = local_server_cache_mii();
         log_line("Mii copiado para la eShop: %d | juegos guardados la vez anterior: %d", n, g_cache_result);
         local_server_cache_titles();
+        news_watch_start();
     }
 }
 
 ON_APPLICATION_REQUESTS_EXIT() {
+    news_watch_stop();
     local_server_stop("salida pedida");
 }
 
 ON_APPLICATION_ENDS() {
+    news_watch_stop();
     local_server_stop("app terminada");
 }
 

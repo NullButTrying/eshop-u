@@ -8,6 +8,11 @@ The plugin opens a **default store** unless the user picks another server: `http
 - **Global news:** shown first in the News list.
 - **Global notice:** shown once to everyone when the store opens (e.g. "new plugin version").
 
+**New news alert:** while the Wii U Menu is open, the plugin checks `global.json` every 10 minutes
+(the `news_rev` field). When there are news the user has not seen, the GamePad HOME button light
+pulses blue. Opening the store turns it off, and the News button shows the original glowing dot
+until the news list is opened.
+
 A store whose `catalog.json` has `"site": "eshop-u.surge.sh"` is the global site itself and does not merge it twice.
 
 There are two admin panels:

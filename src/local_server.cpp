@@ -1,5 +1,6 @@
 #include "local_server.h"
 #include "config.h"
+#include "news_watch.h"
 #include "sdfs.h"
 #include "sha256.h"
 #include "md5.h"
@@ -491,7 +492,7 @@ static void handle_ping(int c) {
         sd_end(s_srvSd);
     }
     snprintf(j, sizeof(j),
-             "{\"v\":\"1.1.0\",\"server\":\"%s\",\"port\":%d,\"user\":\"%s\",\"proxy\":%d,\"sd\":%d,\"mount\":%d,\"mocha\":%d,\"bgm\":\"%s\",\"season\":\"%s\",\"music\":[%s],\"nmusic\":%d,\"dl\":%d}",
+             "{\"v\":\"1.1.1\",\"server\":\"%s\",\"port\":%d,\"user\":\"%s\",\"proxy\":%d,\"sd\":%d,\"mount\":%d,\"mocha\":%d,\"bgm\":\"%s\",\"season\":\"%s\",\"music\":[%s],\"nmusic\":%d,\"dl\":%d}",
              g_cfg.host, g_cfg.port, s_user, s_proxy ? 1 : 0, sd ? 1 : 0, g_sd_mount_status, g_sd_mocha_status, g_cfg.bgm, season_now(), music, count, s_dlState);
     reply_json(c, j);
 }
@@ -1326,6 +1327,11 @@ static void handle(int c, int w) {
     else if (strcmp(path, "/server") == 0) handle_server(c, q);
     else if (strcmp(path, "/sizes") == 0) handle_sizes(c);
     else if (strcmp(path, "/space") == 0) handle_space(c);
+    else if (strcmp(path, "/newsseen") == 0) { // the store showed the global news: LED off
+        char rev[48];
+        if (qparam(q, "rev", rev, sizeof(rev))) news_mark_seen(rev);
+        reply_json(c, "{\"ok\":1}");
+    }
     else if (strcmp(path, "/wup") == 0) handle_wup(c, q);
     else if (strcmp(path, "/wupstatus") == 0) handle_wupstatus(c);
     else reply(c, 404, "text/plain", "not found", 9);

@@ -8,7 +8,7 @@
  * Catalog: catalog.json (this store) + the Homebrew App Store list (hb-app.store), read through /__hbas__/.
  */
 (function () {
-  var VERSION = '1.1.0';
+  var VERSION = '1.1.1';
 
   // ------------------------------------------------------------------ utils
   function $(id) { return document.getElementById(id); }
@@ -1470,12 +1470,29 @@
     }, 30000);
   }
 
+  // News the user has not seen yet: the News button shows the glowing dot of the original
+  // top bar until the list is opened; the "new" tag stays on those items while it is shown.
+  function newsKey(n) { return String(n.title || '') + '|' + String(n.date || ''); }
+  function newsUnread() {
+    var read = load('news_read', {}), n = data.news || [], c = 0;
+    for (var i = 0; i < n.length; i++) if (n[i] && !read[newsKey(n[i])]) c++;
+    return c;
+  }
+  function newsBadge() {
+    var b = $('news-dot');
+    if (b) b.style.display = newsUnread() ? 'block' : 'none';
+  }
   views.news = function () {
     var n = data.news || [], h = crumb(T('news'));
     if (!n.length) return h + '<div class="empty">' + esc(T('no_news')) + '</div>';
+    var read = load('news_read', {}), now = {};
     for (var i = 0; i < n.length; i++) {
-      h += link('ncard', 'newsopen', String(i), '<span class="ntag">' + esc(T('new_tag')) + '</span><span class="ntitle">' + esc(loc(n[i], 'title')) + '</span>');
+      var k = newsKey(n[i]);
+      now[k] = 1;
+      h += link('ncard' + (read[k] ? ' nread' : ''), 'newsopen', String(i),
+        (read[k] ? '' : '<span class="ntag">' + esc(T('new_tag')) + '</span>') + '<span class="ntitle">' + esc(loc(n[i], 'title')) + '</span>');
     }
+    save('news_read', now); // only the current ones, so the list does not grow forever
     return h;
   };
 
@@ -1575,6 +1592,7 @@
     if (!views[view]) view = 'home';
     document.body.className = view === 'home' ? '' : (view === 'shot' ? 'no-top viewing' : 'no-top v-' + view);
     sideCur(view, arg);
+    newsBadge();
     $('main').innerHTML = views[view](arg);
     var home = view === 'home';
     $('side-back').className = 'side-item side-bottom' + (home ? '' : ' light') + ' f';
@@ -2415,6 +2433,10 @@
   // Global eShop-U content (apps, news and a notice for everyone, whatever store they use), read
   // through the plugin at /__global__/. Skipped when this store is the global site itself.
   function gpath(u) { return typeof u === 'string' && u.charAt(0) === '/' && u.indexOf('/__') !== 0 ? '/__global__' + u : u; }
+  var GREV = '';
+  function newsSeen() {
+    if (PLUG && GREV) api('/newsseen?rev=' + encodeURIComponent(GREV), function () {});
+  }
   function loadGlobal() {
     var x = new XMLHttpRequest();
     try { x.open('GET', '/__global__/global.json?t=' + new Date().getTime(), true); } catch (e) { return; }
@@ -2423,6 +2445,7 @@
       var g = null;
       if (x.status === 200) { try { g = JSON.parse(x.responseText); } catch (e) {} }
       report('global:' + (g ? 'ok' : 'http-' + x.status), true);
+      if (g && g.news_rev) { GREV = g.news_rev; newsSeen(); }
       if (!g || (g.site && data.site === g.site)) return;
       var i, n = 0, items = g.items || [];
       for (i = 0; i < items.length; i++) {
@@ -2511,6 +2534,7 @@
       tries++;
       findPlugin(function (j) {
         PLUG = j && j.v ? j : null;
+        if (PLUG) newsSeen();
         if (PLUG || tries === 1) report('plugin:' + (PLUG ? JSON.stringify(PLUG) : 'none') + ':try' + tries);
         if (tries === 1 || PLUG) loadMii();
         if (PLUG || tries >= 3) hello();

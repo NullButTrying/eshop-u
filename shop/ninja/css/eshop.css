@@ -910,3 +910,9 @@ body.v-title #main { padding-top: 0; }
 #side #side-mymenu img.side-mii { width: 60px; height: 60px; margin-bottom: 8px; }
 #side #side-mymenu .hint { top: 42px; right: 12px; }
 #side #side-home { padding-bottom: 52px; }
+
+/* v1.1.1: unread news, the glowing dot of the original top bar (top.png) on the News icon */
+#topbar .ico-news { position: relative; }
+#topbar .news-dot { display: none; position: absolute; right: -22px; top: -16px; width: 45px; height: 45px; margin: 0;
+  background-position: 0 -78px; pointer-events: none; }
+.ncard.nread .ntitle { top: 30px; }
