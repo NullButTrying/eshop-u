@@ -55,6 +55,7 @@ INI_PATH = "/fs/vol/external01/wiiu/eshop-u.ini"      # plugin config on the con
 ACT_DIR = "/storage_mlc/usr/save/system/act"            # account folders on the console
 BGM_ALLOWED = ("BGM_WOOD_MAIN", "BGM_WOOD_SETTING", "BGM_WOOD_BOOT_0")
 HBAS_HOST = "wiiu.cdn.fortheusers.org"                 # Homebrew App Store (hb-app.store) Wii U CDN
+GLOBAL_HOST = os.environ.get("ESHOPU_GLOBAL", "eshop-u.surge.sh")    # global eShop-U site (default store, global apps and news)
 SYNC_EVERY = 10         # seconds between attempts to reach FTPiiU
 MII_REFRESH = 3600       # re-read the Mii portraits at most once an hour
 
@@ -340,6 +341,11 @@ class ShopHandler(SimpleHTTPRequestHandler):
             self.send_response(204)
             self.end_headers()
             return
+        # Global eShop-U site (apps and news for everyone). On the console the plugin answers
+        # /__global__/ itself; this copy is for testing the page on the PC.
+        if self.path.startswith("/__global__/") and ".." not in self.path:
+            self.serve_remote(GLOBAL_HOST, self.path[len("/__global__"):])
+            return
         m = re.match(r"^/mii/(\d{1,12})\.png", self.path)
         if m:
             self.serve_mii(m.group(1))
@@ -428,6 +434,21 @@ class ShopHandler(SimpleHTTPRequestHandler):
                     data.pop(item, None)
                 write_json(REVIEWS, data)
         self.send_json({"ok": 1, "me": {"pid": me[1], "name": me[2]} if me else None, "reviews": review_list(item, me)})
+
+    def serve_remote(self, host, path):
+        import urllib.request
+        try:
+            with urllib.request.urlopen("http://%s%s" % (host, path), timeout=15) as r:
+                body = r.read()
+                ctype = r.headers.get("Content-Type", "application/octet-stream")
+        except Exception as e:
+            self.send_error(502, "global: %s" % e)
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
 
     def serve_hbas(self, rel):
         import urllib.request

@@ -14,6 +14,7 @@ your installed games, news and reviews, with the look of the original store.
 - **Your installed games:** versions, updates, DLC and size.
 - Wara Wara Plaza's "Nintendo eShop" button opens the program's page.
 - Reviews, wish list, activity, a simulated balance, background music, and 8 languages.
+- **Default store** at `http://eshop-u.surge.sh`, ready with no setup, plus global apps and news for every user.
 - **Your own server** with an **admin portal**: users, blocks, apps, news, reviews, and a store notice.
 
 ## Requirements
@@ -25,19 +26,24 @@ your installed games, news and reviews, with the look of the original store.
 
 1. Build `eshop-u.wps` (see below), or download it from Releases.
 2. Copy it to `sd:/wiiu/environments/aroma/plugins/`.
-3. On the PC, from this folder:
+3. Open the eShop on the Wii U. With no setup it opens the default store, `eshop-u.surge.sh`.
+
+To use your own store instead:
+
+1. On the PC, from this folder:
    ```
    python tools/get_assets.py        # original eShop images, personal use (optional)
    python server/shop_server.py      # the store, on port 80
    ```
-4. In `sd:/wiiu/eshop-u.ini` set `server=<PC IP>` (and `port=` if it is not 80). You can also set this from the plugin menu (L + Down + SELECT).
-5. Open the eShop on the Wii U.
+2. In `sd:/wiiu/eshop-u.ini` set `server=<PC IP>` (and `port=` if it is not 80). You can also set this from the plugin menu (L + Down + SELECT) or in the store under Settings → Store server.
 
 ## Admin portal
 
 Open `http://localhost/admin` on the server PC. The first time, create the password; this only works from that PC. After that you can sign in from any device on the network.
 
 Guide: [docs/OWN_SERVER.md](docs/OWN_SERVER.md).
+
+The default store and the global apps, news and notice that every user sees are managed by the project owner with `server/global_admin.py`. See [docs/GLOBAL_ADMIN.md](docs/GLOBAL_ADMIN.md).
 
 ## Build
 

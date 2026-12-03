@@ -52,3 +52,6 @@ __pycache__/
 *.pyc
 venv/
 .env
+
+# Global admin data (server/global_admin.py): apps, news and the published copy
+global/

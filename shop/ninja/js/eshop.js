@@ -8,7 +8,7 @@
  * Catalog: catalog.json (this store) + the Homebrew App Store list (hb-app.store), read through /__hbas__/.
  */
 (function () {
-  var VERSION = '1.0.3';
+  var VERSION = '1.1.0';
 
   // ------------------------------------------------------------------ utils
   function $(id) { return document.getElementById(id); }
@@ -2412,6 +2412,57 @@
     setTimeout(function () { dialog(esc(T('jump_none')), [{ label: T('ok'), primary: true }]); }, 300);
   }
 
+  // Global eShop-U content (apps, news and a notice for everyone, whatever store they use), read
+  // through the plugin at /__global__/. Skipped when this store is the global site itself.
+  function gpath(u) { return typeof u === 'string' && u.charAt(0) === '/' && u.indexOf('/__') !== 0 ? '/__global__' + u : u; }
+  function loadGlobal() {
+    var x = new XMLHttpRequest();
+    try { x.open('GET', '/__global__/global.json?t=' + new Date().getTime(), true); } catch (e) { return; }
+    x.onreadystatechange = function () {
+      if (x.readyState !== 4) return;
+      var g = null;
+      if (x.status === 200) { try { g = JSON.parse(x.responseText); } catch (e) {} }
+      report('global:' + (g ? 'ok' : 'http-' + x.status), true);
+      if (!g || (g.site && data.site === g.site)) return;
+      var i, n = 0, items = g.items || [];
+      for (i = 0; i < items.length; i++) {
+        var src = items[i];
+        if (!src || !src.id || byId['g:' + src.id] || byId[src.id]) continue; // the store already has it
+        var it = {}, k;
+        for (k in src) if (src.hasOwnProperty(k)) it[k] = src[k];
+        it.id = 'g:' + src.id;
+        it.global = true;
+        it.icon = gpath(it.icon); it.banner = gpath(it.banner); it.tile = gpath(it.tile);
+        if (it.screens) { var sc = []; for (k = 0; k < it.screens.length; k++) sc.push(gpath(it.screens[k])); it.screens = sc; }
+        if (it.download) {
+          var d = {};
+          for (k in it.download) if (it.download.hasOwnProperty(k)) d[k] = it.download[k];
+          d.url = gpath(d.url);
+          if (d.base) d.base = gpath(d.base);
+          it.download = d;
+        }
+        data.items.push(it);
+        byId[it.id] = it;
+        n++;
+      }
+      var gf = g.featured || [];
+      data.featured = data.featured || [];
+      for (i = gf.length - 1; i >= 0; i--) if (byId['g:' + gf[i]]) data.featured.unshift('g:' + gf[i]);
+      var gn = g.news || [];
+      data.news = data.news || [];
+      var seenNews = {};
+      for (i = 0; i < data.news.length; i++) if (data.news[i]) seenNews[data.news[i].title + '|' + data.news[i].date] = 1;
+      for (i = gn.length - 1; i >= 0; i--) { if (gn[i] && !seenNews[gn[i].title + '|' + gn[i].date]) { gn[i].global = true; data.news.unshift(gn[i]); } }
+      if (g.notice && load('notice_g', '') !== g.notice && !dialogOpen && !BANNED) {
+        save('notice_g', g.notice);
+        dialog('<b>eShop-U</b><br>' + esc(g.notice).replace(/\n/g, '<br>'));
+      }
+      var v = parseHash().view;
+      if ((n || gn.length) && (v === 'home' || v === 'news' || v === 'title' || v === 'list')) route();
+    };
+    x.send(null);
+  }
+
   function boot(json) {
     data = json || data;
     data.items = data.items || [];
@@ -2431,6 +2482,7 @@
       var v = parseHash().view;
       if (v === 'home' || v === 'list' || v === 'queue' || v === 'title' || v === 'cat' || v === 'dl' || v === 'dlc' || v === 'downloads' || v === 'search' || v === 'charts') route();
     });
+    loadGlobal();
     var helloSent = false;
     function hello() {
       if (helloSent) return;

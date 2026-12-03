@@ -3,13 +3,14 @@
 
 #define INI_REL "wiiu/eshop-u.ini"          // relative to the SD root
 #define MUSIC_DIR_REL "wiiu/eshop-u/music"   // user's own .bfstm files (seasonal music)
+#define GLOBAL_HOST "eshop-u.surge.sh"   // default store + global apps and news for everyone
 #define LOCAL_PORT 8571                     // in-eShop local server (Mii, music, downloads)
 
 struct Config {
     bool enabled           = true;
     bool override_nintendo = false;      // also replace the real Nintendo page (when Inkay is off)
     bool proxy             = true;       // the eShop opens http://127.0.0.1/ and the plugin fetches the store
-    char host[64]          = "192.168.100.62";
+    char host[64]          = GLOBAL_HOST;
     int port               = 80;
     char bgm[40]           = "auto";     // auto | BGM_WOOD_MAIN | BGM_WOOD_SETTING | BGM_WOOD_BOOT_0 | sd:<name>
 };

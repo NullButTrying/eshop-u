@@ -49,7 +49,7 @@
 
 WUPS_PLUGIN_NAME("eShop-U");
 WUPS_PLUGIN_DESCRIPTION("Native eShop applet with custom content");
-WUPS_PLUGIN_VERSION("v1.0.2");
+WUPS_PLUGIN_VERSION("v1.1.0");
 WUPS_PLUGIN_AUTHOR("eithancrea");
 WUPS_PLUGIN_LICENSE("MIT");
 
@@ -138,7 +138,7 @@ static void log_line(const char *fmt, ...) {
 static const char DEFAULT_INI[] =
         "# eShop-U - configuracion\n"
         "# IP o nombre del servidor de la tienda (PC local o dominio publico)\n"
-        "server=192.168.100.62\n"
+        "server=" GLOBAL_HOST "\n"
         "# Puerto HTTP del servidor (80 recomendado)\n"
         "port=80\n"
         "# 1 = activo, 0 = no tocar la eShop\n"
@@ -570,7 +570,7 @@ static void after_open(const char *path) {
         g_open_time = OSGetTime();
         g_scanning = true;
         diag_reset();
-        diag("eShop abierta (eShop-U v1.0.2) por %s", fresh ? "URL original en memoria" : "initial.oma");
+        diag("eShop abierta (eShop-U v1.1.0) por %s", fresh ? "URL original en memoria" : "initial.oma");
         load_config_in_eshop();
         diag("ini: %s | SD mount=%d mocha=%d | servidor=%s | bgm=%s | musica SD=%s | stream applet=%s",
              g_ini_inproc == 1 ? "leido" : (g_ini_inproc == -1 ? "SD no accesible" : "no leido"), g_sd_mount_status,
@@ -739,7 +739,7 @@ static WUPSConfigAPICallbackStatus cfg_open(WUPSConfigCategoryHandle root) {
           WUPSCONFIG_API_RESULT_SUCCESS;
     ok &= WUPSConfigItemBoolean_AddToCategory(root, "rebuild", "Volver a leer los juegos instalados al cerrar", false, false, cb_rebuild) ==
           WUPSCONFIG_API_RESULT_SUCCESS;
-    WUPSConfigItemStub_AddToCategory(root, "eShop-U v1.0.2 - mas opciones en la tienda: Configuracion");
+    WUPSConfigItemStub_AddToCategory(root, "eShop-U v1.1.0 - mas opciones en la tienda: Configuracion");
     return ok ? WUPSCONFIG_API_CALLBACK_RESULT_SUCCESS : WUPSCONFIG_API_CALLBACK_RESULT_ERROR;
 }
 
@@ -773,7 +773,7 @@ static void cfg_close() {
 }
 
 INITIALIZE_PLUGIN() {
-    log_line("==== eShop-U v1.0.2 cargado ====");
+    log_line("==== eShop-U v1.1.0 cargado ====");
     load_config();
     NotificationModule_InitLibrary();
     WUPSConfigAPIOptionsV1 opts = {.name = "eShop-U"};

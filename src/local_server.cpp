@@ -342,7 +342,12 @@ static void handle_dl(int c, const char *q) {
     char prefix[96];
     if (g_cfg.port == 80) snprintf(prefix, sizeof(prefix), "http://%s/", g_cfg.host);
     else snprintf(prefix, sizeof(prefix), "http://%s:%d/", g_cfg.host, g_cfg.port);
-    if (url[0] == '/') { // relative to the store (page served through the proxy)
+    if (strncmp(url, "/__global__/", 12) == 0) { // global apps: from the global site
+        char rel[256];
+        snprintf(rel, sizeof(rel), "%s", url + 12);
+        snprintf(url, sizeof(url), "http://" GLOBAL_HOST "/%s", rel);
+        snprintf(prefix, sizeof(prefix), "http://" GLOBAL_HOST "/");
+    } else if (url[0] == '/') { // relative to the store (page served through the proxy)
         char rel[256];
         snprintf(rel, sizeof(rel), "%s", url + 1);
         snprintf(url, sizeof(url), "%s%s", prefix, rel);
@@ -486,7 +491,7 @@ static void handle_ping(int c) {
         sd_end(s_srvSd);
     }
     snprintf(j, sizeof(j),
-             "{\"v\":\"1.0.2\",\"server\":\"%s\",\"port\":%d,\"user\":\"%s\",\"proxy\":%d,\"sd\":%d,\"mount\":%d,\"mocha\":%d,\"bgm\":\"%s\",\"season\":\"%s\",\"music\":[%s],\"nmusic\":%d,\"dl\":%d}",
+             "{\"v\":\"1.1.0\",\"server\":\"%s\",\"port\":%d,\"user\":\"%s\",\"proxy\":%d,\"sd\":%d,\"mount\":%d,\"mocha\":%d,\"bgm\":\"%s\",\"season\":\"%s\",\"music\":[%s],\"nmusic\":%d,\"dl\":%d}",
              g_cfg.host, g_cfg.port, s_user, s_proxy ? 1 : 0, sd ? 1 : 0, g_sd_mount_status, g_sd_mocha_status, g_cfg.bgm, season_now(), music, count, s_dlState);
     reply_json(c, j);
 }
@@ -1105,8 +1110,26 @@ static bool skip_header(const char *line, int len) {
     return false;
 }
 
-static struct sockaddr_in s_hbUp;
-static bool s_hbOk = false;
+static struct sockaddr_in s_hbUp, s_glUp;
+static bool s_hbOk = false, s_glOk = false;
+
+static bool global_addr(struct sockaddr_in *out) {
+    OSLockMutex(&s_upMutex);
+    if (!s_glOk) {
+        memset(&s_glUp, 0, sizeof(s_glUp));
+        s_glUp.sin_family = AF_INET;
+        s_glUp.sin_port   = htons(80);
+        struct hostent *he = RPLWRAP(gethostbyname)(GLOBAL_HOST);
+        if (he && he->h_addr_list && he->h_addr_list[0]) {
+            memcpy(&s_glUp.sin_addr, he->h_addr_list[0], 4);
+            s_glOk = true;
+        }
+    }
+    bool ok = s_glOk;
+    if (ok) *out = s_glUp;
+    OSUnlockMutex(&s_upMutex);
+    return ok;
+}
 
 static bool hbas_addr(struct sockaddr_in *out) {
     OSLockMutex(&s_upMutex);
@@ -1126,19 +1149,22 @@ static bool hbas_addr(struct sockaddr_in *out) {
     return ok;
 }
 
-// hb: requests under /__hbas__/ go to the App Store CDN (path without the prefix).
-static void proxy(int c, const char *raw, uint8_t *pbuf, int pbufSize, bool hb = false) {
+// mode 1: /__hbas__/ goes to the App Store CDN; mode 2: /__global__/ goes to the global eShop-U
+// site (apps and news for everyone). The prefix is removed.
+static void proxy(int c, const char *raw, uint8_t *pbuf, int pbufSize, int mode = 0) {
+    bool hb = mode == 1, gl = mode == 2;
     // Target = text between "GET " and the next space, as sent by the browser.
     const char *t = raw + 4, *te = strchr(t, ' ');
     if (!te || te - t > 1500 || t[0] != '/') { reply(c, 400, "text/plain", "bad", 3); return; }
-    if (hb) t += 9; // "/__hbas__/x" -> "/x"
+    if (hb) t += 9;  // "/__hbas__/x" -> "/x"
+    if (gl) t += 11; // "/__global__/x" -> "/x"
     struct sockaddr_in up;
-    if (!(hb ? hbas_addr(&up) : upstream_addr(&up))) { reply(c, 502, "text/plain", "dns", 3); return; }
+    if (!(hb ? hbas_addr(&up) : gl ? global_addr(&up) : upstream_addr(&up))) { reply(c, 502, "text/plain", "dns", 3); return; }
     int s = RPLWRAP(socket)(AF_INET, SOCK_STREAM, IPPROTO_TCP);
     if (s < 0) { reply(c, 502, "text/plain", "socket", 6); return; }
     if (RPLWRAP(connect)(s, (struct sockaddr *) &up, sizeof(up)) < 0) {
         RPLWRAP(socketclose)(s);
-        s_upOk = false; // resolve again next time
+        if (gl) s_glOk = false; else s_upOk = false; // resolve again next time
         if (s_proxied < 3) diag("proxy: no se pudo conectar con %s:%d", g_cfg.host, g_cfg.port);
         reply(c, 502, "text/plain", "connect", 7);
         return;
@@ -1147,6 +1173,7 @@ static void proxy(int c, const char *raw, uint8_t *pbuf, int pbufSize, bool hb =
     int n = 0, cap = pbufSize - 64;
     n += snprintf(o + n, cap - n, "GET %.*s HTTP/1.0\r\n", (int) (te - t), t);
     if (hb) n += snprintf(o + n, cap - n, "Host: " HBAS_HOST "\r\n");
+    else if (gl) n += snprintf(o + n, cap - n, "Host: " GLOBAL_HOST "\r\n");
     else if (g_cfg.port == 80) n += snprintf(o + n, cap - n, "Host: %s\r\n", g_cfg.host);
     else n += snprintf(o + n, cap - n, "Host: %s:%d\r\n", g_cfg.host, g_cfg.port);
     const char *line = strstr(raw, "\r\n");
@@ -1280,7 +1307,8 @@ static void handle(int c, int w) {
         path += 11;
         if (s_logged++ < 12) diag("plugin: %s", path);
     }
-    else if (strncmp(path, "/__hbas__/", 10) == 0) { proxy(c, raw, s_pbuf[w], sizeof(s_pbuf[w]), true); return; }
+    else if (strncmp(path, "/__hbas__/", 10) == 0) { proxy(c, raw, s_pbuf[w], sizeof(s_pbuf[w]), 1); return; }
+    else if (strncmp(path, "/__global__/", 12) == 0) { proxy(c, raw, s_pbuf[w], sizeof(s_pbuf[w]), 2); return; }
     else if (s_proxy) { proxy(c, raw, s_pbuf[w], sizeof(s_pbuf[w])); return; }
     OSLockMutex(&s_apiMutex);
 

@@ -15,8 +15,8 @@ The static hosting options below serve the catalog, page and files. Reviews, the
 `*.surge.sh` subdomains are served over plain HTTP, so the eShop opens them directly.
 
 1. Install Node.js (https://nodejs.org).
-2. From the project folder: `npx surge ./shop eshopu.surge.sh`. The first time it asks for an email and password to create your surge account. Pick another name if `eshopu` is taken.
-3. On each console, in `sd:/wiiu/eshop-u.ini`: `server=eshopu.surge.sh` and `port=80`.
+2. From the project folder: `npx surge ./shop mystore.surge.sh`. The first time it asks for an email and password to create your surge account. Pick a free name (`eshop-u.surge.sh` is the project's default store).
+3. On each console, in `sd:/wiiu/eshop-u.ini`: `server=mystore.surge.sh` and `port=80`.
 4. To update the store, repeat step 2.
 
 Other free options: a free subdomain (eu.org or is-a.dev) pointed at GitHub Pages with "Enforce HTTPS" turned off.

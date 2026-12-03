@@ -50,6 +50,7 @@
 "use strict";
 let TOKEN = sessionStorage.getItem("eshopu-admin") || "";
 let TAB = "overview";
+let MODE = "server", SITE = "";
 const $ = (s, el = document) => el.querySelector(s);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const when = t => t ? new Date(t * 1000).toLocaleString() : "-";
@@ -76,6 +77,8 @@ async function act(fn, ok) { try { await fn(); if (ok) toast(ok); } catch (e) { 
 // ------------------------------------------------------------------ login
 async function start() {
   const s = await (await fetch("/admin/api/state", { headers: { "X-Admin": TOKEN } })).json();
+  MODE = s.mode || "server"; SITE = s.site || "";
+  if (MODE === "global") document.title = "eShop-U · Admin global";
   if (s.logged) return shell();
   const setup = s.setup;
   $("#app").innerHTML = `<div class="card login"><h2>eShop-U · Administración</h2>
@@ -93,9 +96,11 @@ async function start() {
   };
 }
 
-const TABS = [["overview", "Resumen"], ["users", "Usuarios"], ["items", "Programas"], ["news", "Noticias"], ["reviews", "Reseñas"], ["store", "Tienda"]];
+const TABS_SERVER = [["overview", "Resumen"], ["users", "Usuarios"], ["items", "Programas"], ["news", "Noticias"], ["reviews", "Reseñas"], ["store", "Tienda"]];
+const TABS_GLOBAL = [["overview", "Resumen"], ["items", "Programas globales"], ["news", "Noticias globales"], ["store", "Tienda por defecto"], ["publish", "Publicar"]];
 function shell() {
-  $("#app").innerHTML = `<header><b>eShop-<span>U</span> admin</b><nav>${TABS.map(([k, l]) => `<a data-t="${k}">${l}</a>`).join("")}</nav>
+  const TABS = MODE === "global" ? TABS_GLOBAL : TABS_SERVER;
+  $("#app").innerHTML = `<header><b>eShop-<span>U</span> ${MODE === "global" ? "admin global" : "admin"}</b><nav>${TABS.map(([k, l]) => `<a data-t="${k}">${l}</a>`).join("")}</nav>
     <div class="sp"></div><button id="out">Salir</button></header><main id="main"></main>`;
   document.querySelectorAll("nav a").forEach(a => a.onclick = () => go(a.dataset.t));
   $("#out").onclick = () => { TOKEN = ""; sessionStorage.removeItem("eshopu-admin"); start(); };
@@ -113,6 +118,17 @@ const VIEWS = {
   async overview() {
     const j = await api("overview");
     const tile = (n, l) => `<div class="tile"><div class="n">${n}</div><div class="l">${l}</div></div>`;
+    if (MODE === "global") {
+      $("#main").innerHTML = `<div class="card"><h2>${esc(j.title)} <span class="pill">global</span></h2>
+        <p class="muted">Lo que publiques aquí lo ven <b>todos</b> los usuarios de eShop-U: es la tienda por defecto del plugin
+        (<b>http://${esc(SITE)}</b>) y sus programas, noticias y aviso se añaden también a cualquier otra tienda.
+        Cada dueño de servidor administra el suyo en su propio /admin.</p>
+        ${j.notice ? `<p><span class="pill">Aviso global activo</span> ${esc(j.notice)}</p>` : ""}
+        <div class="tiles"><div class="tile"><div class="n">${j.apps}</div><div class="l">programas</div></div>
+        <div class="tile"><div class="n">${j.news}</div><div class="l">noticias</div></div></div>
+        <p>Los cambios no llegan a las consolas hasta que pulses <b>Publicar</b>.</p></div>`;
+      return;
+    }
     $("#main").innerHTML = `<div class="card"><h2>${esc(j.title)}</h2>
       ${j.notice ? `<p><span class="pill">Aviso activo</span> ${esc(j.notice)}</p>` : ""}
       <div class="tiles">${tile(j.users, "usuarios")}${tile(j.today, "activos hoy")}${tile(j.banned, "bloqueados")}
@@ -182,6 +198,26 @@ const VIEWS = {
       : `<p class="muted">No hay reseñas.</p>`}</div>`;
     document.querySelectorAll("[data-i]").forEach(b => b.onclick = () => { const r = j.reviews[+b.dataset.i];
       confirm("¿Borrar la reseña de " + r.name + "?") && act(async () => { await api("review_del", { item: r.item, key: r.key }); go("reviews"); }, "Reseña borrada"); });
+  },
+
+  async publish() {
+    $("#main").innerHTML = `<div class="card"><h2>Publicar en ${esc(SITE)}</h2>
+      <p class="muted">Genera la tienda estática (página, catálogo, global.json, programas e imágenes subidas) y la sube con
+      <a href="https://surge.sh" target="_blank" rel="noopener">surge.sh</a>. Las imágenes de Nintendo no se publican nunca.</p>
+      <p>La primera vez, en una terminal de este PC: <code>npx surge login</code> (crea tu cuenta gratis o inicia sesión).
+      Si alguien ya tiene el dominio, cambia <code>ESHOPU_GLOBAL</code> y <code>GLOBAL_HOST</code> en <code>src/config.h</code>.</p>
+      <p class="flex"><button class="pri" id="pub">Publicar ahora</button><button id="dry">Solo generar copia</button></p>
+      <pre id="plog" class="muted" style="white-space:pre-wrap"></pre></div>`;
+    const run = dry => act(async () => {
+      $("#plog").textContent = dry ? "Generando…" : "Publicando… (puede tardar un minuto)";
+      document.querySelectorAll("#main button").forEach(b => b.disabled = true);
+      try { const r = await api("publish", { dry });
+        $("#plog").textContent = r.files + " archivos.\n" + (r.log || "") + (dry ? "\n" + r.out : "\nPublicado en http://" + r.site); }
+      catch (e) { $("#plog").textContent = e.message; throw e; }
+      finally { document.querySelectorAll("#main button").forEach(b => b.disabled = false); }
+    }, dry ? "Copia generada" : "Publicado");
+    $("#pub").onclick = () => run(false);
+    $("#dry").onclick = () => run(true);
   },
 
   async store() {

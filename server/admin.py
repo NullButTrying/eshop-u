@@ -39,6 +39,8 @@ ACCOUNTS = os.path.join(CACHE, "mii", "accounts.json")
 PAGE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "admin.html")
 
 LOCAL = ("127.0.0.1", "::1")
+MODE = "server"        # "server": a store's own portal; "global": the global eShop-U site (global_admin.py)
+SITE = ""              # global mode: the published address
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")
 FILE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 DEST_EXT = {"apps": (".wuhb", ".rpx"), "plugins": (".wps",)}
@@ -192,7 +194,7 @@ def handle(h, method):
     try:
         if what == "state":
             return send(h, {"ok": 1, "setup": not has_password(), "local": ip in LOCAL,
-                            "logged": valid(h.headers.get("X-Admin"))})
+                            "logged": valid(h.headers.get("X-Admin")), "mode": MODE, "site": SITE})
         if method != "POST":
             return send(h, {"ok": 0, "err": "POST"}, 405)
         if what == "upload":
