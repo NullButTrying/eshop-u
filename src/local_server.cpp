@@ -28,6 +28,7 @@
 #include <strings.h>
 
 volatile int g_srv_state = 0;
+volatile OSTime g_srv_down_at = 0;
 static int s_listen = -1;     // proxy listening socket (127.0.0.1:80), opened before the server thread
 static volatile bool s_stopping = false; // set by local_server_stop (exit hooks)
 static bool s_proxy = false;
@@ -492,7 +493,7 @@ static void handle_ping(int c) {
         sd_end(s_srvSd);
     }
     snprintf(j, sizeof(j),
-             "{\"v\":\"1.1.7\",\"server\":\"%s\",\"port\":%d,\"user\":\"%s\",\"proxy\":%d,\"sd\":%d,\"mount\":%d,\"mocha\":%d,\"bgm\":\"%s\",\"season\":\"%s\",\"music\":[%s],\"nmusic\":%d,\"dl\":%d}",
+             "{\"v\":\"1.1.8\",\"server\":\"%s\",\"port\":%d,\"user\":\"%s\",\"proxy\":%d,\"sd\":%d,\"mount\":%d,\"mocha\":%d,\"bgm\":\"%s\",\"season\":\"%s\",\"music\":[%s],\"nmusic\":%d,\"dl\":%d}",
              g_cfg.host, g_cfg.port, s_user, s_proxy ? 1 : 0, sd ? 1 : 0, g_sd_mount_status, g_sd_mocha_status, g_cfg.bgm, season_now(), music, count, s_dlState);
     reply_json(c, j);
 }
@@ -1443,6 +1444,7 @@ static void serve_loop(int slot, int gen, int ls) {
         if (e != 50 && s_acceptErr++ < 3) diag("servidor: accept fallo (%d) hilo %d", e, slot); // 50: closing, no SD writes
         if (++bad >= 10) { // the eShop is closing (socket library gone): this launch is over
             g_srv_state = 0;
+            if (current && g_srv_down_at == 0) g_srv_down_at = OSGetTime();
             break;
         }
         OSSleepTicks(OSMillisecondsToTicks(50));
@@ -1647,6 +1649,7 @@ void local_server_start() {
     if (s_dlState != DL_DONE && s_dlState != DL_ERROR) s_dlState = DL_IDLE; // a download cut by closing the eShop
     s_requests = 0;
     s_stopping = false;
+    g_srv_down_at = 0;
     if (s_spState == 2) s_spState = 0; // measure again on this launch (when a WUP page asks)
     if (s_listen >= 0) { // proxy mode: the socket is open already
         start_workers(s_listen);

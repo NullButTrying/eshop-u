@@ -1,4 +1,5 @@
 #pragma once
+#include <coreinit/time.h>
 /**
  * Small HTTP server that runs INSIDE the eShop process (started when the eShop opens).
  * The store page (local PC or public web host) calls it at http://127.0.0.1:8571 for what
@@ -14,6 +15,7 @@
 #include <cstdint>
 
 extern volatile int g_srv_state; // 0 not started, 1 listening, <0 error
+extern volatile OSTime g_srv_down_at; // when the server saw the eShop close (0 = not since the last launch)
 
 // Proxy mode: open 127.0.0.1:80 now (before the eShop URL is rewritten). The page is then
 // served by the plugin, which fetches every file from the configured store server, so the
