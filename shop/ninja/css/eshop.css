@@ -921,3 +921,6 @@ body.v-title #main { padding-top: 0; }
 .ticker { position: relative; height: 44px; margin: 0 0 14px; overflow: hidden; border-radius: 10px; background: #fff;
   box-shadow: 0 2px 4px rgba(0,0,0,.18); }
 #ticker-txt { position: absolute; left: -2000px; top: 0; line-height: 44px; white-space: nowrap; font-size: 21px; font-weight: bold; color: #e05a00; }
+/* the ticker crosses the whole screen, over the side menu too */
+.ticker { margin: 0 -10px 14px -186px; width: 1280px; border-radius: 0; z-index: 25; }
+.ticker { box-shadow: 0 2px 6px rgba(0,0,0,.35); border-top: 1px solid #ddd; border-bottom: 1px solid #ccc; }
