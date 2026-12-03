@@ -50,7 +50,6 @@ Open `http://localhost/admin` on the server PC. The first time, create the passw
 
 Guide: [docs/OWN_SERVER.md](docs/OWN_SERVER.md).
 
-The default store and the global apps, news and notice that every user sees are managed by the project owner with `server/global_admin.py`. See [docs/GLOBAL_ADMIN.md](docs/GLOBAL_ADMIN.md).
 
 ## Build
 

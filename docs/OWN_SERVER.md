@@ -2,7 +2,7 @@
 
 Anyone can host their own store. The Wii U loads the page, the catalog, the programs, the prices and the reviews from that server.
 
-Without one, the plugin uses the default store `eshop-u.surge.sh`. Global apps and news from that site are also added to your store (see [GLOBAL_ADMIN.md](GLOBAL_ADMIN.md)); your `/admin` manages only your own server.
+Without one, the plugin uses the default store `eshop-u.surge.sh`. Global apps and news from that site are also added to your store; your `/admin` manages only your own server.
 
 ## 1. Start the server
 

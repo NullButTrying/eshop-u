@@ -53,5 +53,7 @@ __pycache__/
 venv/
 .env
 
-# Global admin data (server/global_admin.py): apps, news and the published copy
+# Global admin (project owner only): the panel, its guide and its data stay private
 global/
+server/global_admin.py
+docs/GLOBAL_ADMIN.md
