@@ -7,8 +7,9 @@
 
 # eShop-U
 
-The Wii U's own Nintendo eShop applet, reopened with your own content: homebrew apps and plugins,
-your installed games, news and reviews, with the look of the original store.
+A project to revive the original Wii U Nintendo eShop experience with homebrew content — reopening
+the console's own eShop applet with homebrew apps and plugins, your installed games, news and
+reviews, with the look and feel of the original store.
 
 > Unofficial project, not affiliated with Nintendo. It does not sell or download commercial games;
 > purchases use a simulated balance.
