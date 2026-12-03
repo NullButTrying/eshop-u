@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <title>eShop-U</title>
+  <defs>
+    <!-- one flat gradient for the whole icon: orange (top left) to purple (bottom right) -->
+    <linearGradient id="grad" gradientUnits="userSpaceOnUse" x1="44" y1="20" x2="212" y2="248">
+      <stop offset="0" stop-color="#FFA41B"/>
+      <stop offset="0.55" stop-color="#F2506E"/>
+      <stop offset="1" stop-color="#7C3AED"/>
+    </linearGradient>
+    <clipPath id="bagClip">
+      <path d="M70 70 H186 Q200 70 202 84 L212 180 Q213 196 197 196 H59 Q43 196 44 180 L54 84 Q56 70 70 70 Z"/>
+    </clipPath>
+  </defs>
+  <!-- handle (its ends hide behind the bag) -->
+  <path d="M92 86 V62 A36 36 0 0 1 164 62 V86" fill="none" stroke="url(#grad)" stroke-width="16"/>
+  <!-- bag -->
+  <path d="M70 70 H186 Q200 70 202 84 L212 180 Q213 196 197 196 H59 Q43 196 44 180 L54 84 Q56 70 70 70 Z" fill="url(#grad)"/>
+  <!-- U: comes out under the bag (gradient colour outside, white inside) -->
+  <path d="M94 112 V200 A34 34 0 0 0 162 200 V112" fill="none" stroke="url(#grad)" stroke-width="24"/>
+  <path d="M94 112 V200 A34 34 0 0 0 162 200 V112" fill="none" stroke="#FFFFFF" stroke-width="24" clip-path="url(#bagClip)"/>
+</svg>

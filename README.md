@@ -1,3 +1,10 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/logo/eshop-u-logo-light.svg">
+    <img src="assets/logo/eshop-u-logo.svg" alt="eShop-U" width="480">
+  </picture>
+</p>
+
 # eShop-U
 
 The Wii U's own Nintendo eShop applet, reopened with your own content: homebrew apps and plugins,
