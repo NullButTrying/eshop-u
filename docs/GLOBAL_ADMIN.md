@@ -43,6 +43,10 @@ and the last published copy in `out/`. The first run starts from `shop/catalog.j
 
 ## Notes
 
+- New surge.sh sites redirect `http://` to `https://`, and the Wii U cannot open HTTPS. **Publish** sets the
+  site back to plain HTTP (`npx surge eshop-u.surge.sh config --force http`), and the status check warns if it redirects.
+- Surge asks you to verify the account's email to keep the site online.
+
 - The default store is a static site: it has no reviews, user list or blocks (those need `server/shop_server.py`).
 - Nintendo's images from `tools/get_assets.py` are **never published**, so the default store shows without them.
 - Only publish homebrew you made or whose license allows redistribution.

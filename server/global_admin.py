@@ -23,6 +23,7 @@ server/shop_server.py.
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -89,7 +90,10 @@ def site_status():
     out = {"url": url, "online": False, "current": False}
     try:
         req = urllib.request.Request(url + "?t=%d" % int(time.time()), headers={"User-Agent": "eShop-U admin", "Cache-Control": "no-cache"})
-        with urllib.request.urlopen(req, timeout=10) as r:
+        class NoRedirect(urllib.request.HTTPRedirectHandler):  # the console does not follow them
+            def redirect_request(self, *a, **k):
+                return None
+        with urllib.request.build_opener(NoRedirect).open(req, timeout=10) as r:
             out["code"] = r.status
             out["server"] = r.headers.get("Server", "")
             g = json.loads(r.read().decode("utf-8"))
@@ -99,7 +103,13 @@ def site_status():
         out["apps"] = len(g.get("items", []))
     except urllib.error.HTTPError as e:
         out["code"] = e.code
-        out["err"] = "El sitio no existe todavía (HTTP %d): publícalo." % e.code if e.code == 404 else "HTTP %d" % e.code
+        if e.code == 404:
+            out["err"] = "El sitio no existe todavía (HTTP 404): publícalo."
+        elif e.code in (301, 302, 307, 308):
+            out["err"] = ("El sitio redirige a HTTPS y la Wii U no puede abrirlo. Ejecuta: "
+                          "npx surge %s config --force http" % SITE)
+        else:
+            out["err"] = "HTTP %d" % e.code
     except Exception as e:  # noqa: BLE001 - shown to the owner as is
         out["err"] = str(e)
     return out
@@ -181,9 +191,18 @@ def api_publish(q):
         code, log = run([exe, "--yes", "surge", OUT, SITE], 600)
     except subprocess.TimeoutExpired:
         raise ValueError("La publicación tardó demasiado.")
+    log = re.sub(r"\x1b\[[0-9;]*m", "", log)  # surge's terminal colours
     log = "\n".join(l for l in log.splitlines() if l.strip())[-3000:]
     if code != 0:
         raise ValueError("surge falló:\n" + log)
+    # New surge.sh sites redirect http:// to https://, which the Wii U eShop cannot open.
+    # Keep the site on plain HTTP (the plugin and the store page need it).
+    try:
+        code2, out2 = run([exe, "--yes", "surge", SITE, "config", "--force", "http"], 120)
+        if code2 != 0:
+            log += "\nAviso: no se pudo dejar el sitio en HTTP (surge config --force http)."
+    except subprocess.TimeoutExpired:
+        log += "\nAviso: surge config no respondió."
     st = {}
     for _ in range(6):  # surge may take a few seconds to serve the new copy
         st = site_status()
