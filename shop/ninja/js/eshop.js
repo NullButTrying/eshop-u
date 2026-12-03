@@ -8,7 +8,7 @@
  * Catalog: catalog.json (this store) + the Homebrew App Store list (hb-app.store), read through /__hbas__/.
  */
 (function () {
-  var VERSION = '1.1.9';
+  var VERSION = '1.1.10';
 
   // ------------------------------------------------------------------ utils
   function $(id) { return document.getElementById(id); }

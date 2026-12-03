@@ -25,6 +25,8 @@ static bool s_seenLoaded = false;
 static bool s_seenDirty  = false;
 static char s_lit[48]    = "";       // revision the LED is on for
 static uint32_t s_pid    = 0;
+static OSTime s_ledOffAt  = 0;       // when the blink ends (0 = LED off)
+#define BLINK_MS 6000              // how long the HOME light pulses for new news
 
 static OSThread s_thread __attribute__((aligned(16)));
 static uint8_t *s_stack = nullptr;
@@ -135,6 +137,10 @@ static int watch_main(int, const char **) {
     OSTime next = OSGetTime() + OSMillisecondsToTicks(FIRST_CHECK_MS);
     while (s_run) {
         OSSleepTicks(OSMillisecondsToTicks(250));
+        if (s_ledOffAt != 0 && OSGetTime() >= s_ledOffAt) { // the blink is over
+            s_ledOffAt = 0;
+            led(false);
+        }
         if (OSGetTime() < next) continue;
         next = OSGetTime() + OSMillisecondsToTicks(CHECK_EVERY_MS);
         char rev[48];
@@ -149,7 +155,8 @@ static int watch_main(int, const char **) {
             continue;
         }
         if (strcmp(rev, s_seen) != 0 && strcmp(rev, s_lit) != 0) {
-            led(true);
+            led(true); // a short blink: it turns off by itself after BLINK_MS
+            s_ledOffAt = OSGetTime() + OSMillisecondsToTicks(BLINK_MS);
             snprintf(s_lit, sizeof(s_lit), "%s", rev);
         }
     }
@@ -175,6 +182,7 @@ void news_watch_stop() {
     s_run = false;
     int r;
     OSJoinThread(&s_thread, &r);
+    if (s_ledOffAt != 0) { s_ledOffAt = 0; led(false); }
     s_started = false;
 }
 

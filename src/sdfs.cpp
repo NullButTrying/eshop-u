@@ -259,7 +259,10 @@ static SdSession s_diagSd;
 static char s_diagText[0x1800];
 static int s_diagLen = 0;
 
+volatile bool g_diag_quiet = false;
+
 void diag_reset() {
+    g_diag_quiet = false;
     OSInitMutex(&s_diagMutex);
     s_diagLen     = 0;
     s_diagText[0] = '\0';
@@ -278,7 +281,7 @@ void diag(const char *fmt, ...) {
     if (n > 0) s_diagLen += n < (int) sizeof(s_diagText) - s_diagLen - 2 ? n : (int) sizeof(s_diagText) - s_diagLen - 2;
     s_diagText[s_diagLen++] = '\n';
     s_diagText[s_diagLen]   = '\0';
-    if (sd_begin(s_diagSd)) {
+    if (!g_diag_quiet && sd_begin(s_diagSd)) {
         sd_write_small(s_diagSd, "wiiu/eshop-u-diag.txt", s_diagText, s_diagLen < (int) sizeof(s_diagSd.buf) ? s_diagLen : (int) sizeof(s_diagSd.buf));
         sd_end(s_diagSd);
     }
