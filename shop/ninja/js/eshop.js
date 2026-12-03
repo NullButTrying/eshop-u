@@ -8,7 +8,7 @@
  * Catalog: catalog.json (this store) + the Homebrew App Store list (hb-app.store), read through /__hbas__/.
  */
 (function () {
-  var VERSION = '1.1.1';
+  var VERSION = '1.1.3';
 
   // ------------------------------------------------------------------ utils
   function $(id) { return document.getElementById(id); }
@@ -597,8 +597,10 @@
     if (!PLUG || (SPACE && new Date().getTime() - spaceAt < 30000)) return;
     spaceAt = new Date().getTime();
     api('/space', function (j) {
-      if (!j || !j.ok) return;
-      SPACE = j;
+      if (j && !j.busy) report('space:' + JSON.stringify(j), true);
+      if (!j || !j.ok) { spaceAt = 0; setTimeout(loadSpace, 3000); return; } // try again
+      if (j.busy) { spaceAt = 0; setTimeout(loadSpace, 2000); } // still measuring: ask again
+      SPACE = j.busy && !(j.sd >= 0 || j.mlc >= 0 || j.usb >= 0) ? null : j;
       var v = parseHash();
       if (v.view === 'title' && byId[v.arg] && $('space-box')) $('space-box').innerHTML = spaceHtml(byId[v.arg]);
     });

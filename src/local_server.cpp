@@ -492,7 +492,7 @@ static void handle_ping(int c) {
         sd_end(s_srvSd);
     }
     snprintf(j, sizeof(j),
-             "{\"v\":\"1.1.1\",\"server\":\"%s\",\"port\":%d,\"user\":\"%s\",\"proxy\":%d,\"sd\":%d,\"mount\":%d,\"mocha\":%d,\"bgm\":\"%s\",\"season\":\"%s\",\"music\":[%s],\"nmusic\":%d,\"dl\":%d}",
+             "{\"v\":\"1.1.3\",\"server\":\"%s\",\"port\":%d,\"user\":\"%s\",\"proxy\":%d,\"sd\":%d,\"mount\":%d,\"mocha\":%d,\"bgm\":\"%s\",\"season\":\"%s\",\"music\":[%s],\"nmusic\":%d,\"dl\":%d}",
              g_cfg.host, g_cfg.port, s_user, s_proxy ? 1 : 0, sd ? 1 : 0, g_sd_mount_status, g_sd_mocha_status, g_cfg.bgm, season_now(), music, count, s_dlState);
     reply_json(c, j);
 }
@@ -986,22 +986,73 @@ static void handle_sizes(int c) {
 }
 
 // Free space for the "Space requirements" section: SD card, console memory and USB drive.
-static void handle_space(int c) {
-    uint64_t sd = 0, mlc = 0, usb = 0;
-    bool okSd = false, okMlc = false, okUsb = false;
-    if (sd_begin(s_srvSd)) {
-        char p[160];
-        snprintf(p, sizeof(p), "%s/", s_srvSd.mount);
-        okSd = FSGetFreeSpaceSize(&s_srvSd.cli, &s_srvSd.blk, p, &sd, FS_ERROR_FLAG_ALL) == FS_STATUS_OK;
-        if (sd_unlock(s_srvSd)) {
-            okMlc = FSGetFreeSpaceSize(&s_srvSd.cli, &s_srvSd.blk, "/vol/storage_mlc01/", &mlc, FS_ERROR_FLAG_ALL) == FS_STATUS_OK;
-            okUsb = FSGetFreeSpaceSize(&s_srvSd.cli, &s_srvSd.blk, "/vol/storage_usb01/", &usb, FS_ERROR_FLAG_ALL) == FS_STATUS_OK;
-        }
-        sd_end(s_srvSd);
+// Free space on a volume. Tries the path with and without the trailing slash (the FS is picky
+// about it depending on the volume); err keeps the last FS status for diagnostics.
+static bool free_space(SdSession &s, const char *path, uint64_t *out, int *err) {
+    char p[64];
+    for (int v = 0; v < 2; v++) {
+        snprintf(p, sizeof(p), v ? "%s/" : "%s", path);
+        uint64_t n = 0;
+        FSStatus st = FSGetFreeSpaceSize(&s.cli, &s.blk, p, &n, FS_ERROR_FLAG_ALL);
+        if (st == FS_STATUS_OK) { *out = n; *err = 0; return true; }
+        *err = (int) st;
     }
-    char j[160];
-    snprintf(j, sizeof(j), "{\"ok\":1,\"sd\":%lld,\"mlc\":%lld,\"usb\":%lld}",
-             okSd ? (long long) sd : -1LL, okMlc ? (long long) mlc : -1LL, okUsb ? (long long) usb : -1LL);
+    return false;
+}
+
+// The free space query can take close to a minute (large SD cards), so it runs once per eShop
+// launch on its own thread, started with the store; /space answers at once with what is known
+// ("busy" until done). The values of the previous launch stay in plugin memory meanwhile.
+static OSThread s_spThread __attribute__((aligned(16)));
+static uint8_t s_spStack[0x4000] __attribute__((aligned(16)));
+static SdSession s_spSd;
+static volatile int s_spState = 0; // 0 not started, 1 working, 2 done
+static volatile long long s_spVal[3] = {-1, -1, -1};
+static volatile int s_spErr[4] = {-999, -999, -999, 0};
+
+static int space_main(int, const char **) {
+    OSSleepTicks(OSMillisecondsToTicks(3000)); // let the eShop finish loading first
+    uint64_t v = 0;
+    int e = 0;
+    if (sd_begin(s_spSd)) {
+        bool ok = free_space(s_spSd, s_spSd.mount, &v, &e);
+        if (!ok && strcmp(s_spSd.mount, "/vol/external01") != 0) ok = free_space(s_spSd, "/vol/external01", &v, &e);
+        s_spVal[0] = ok ? (long long) v : -1; s_spErr[0] = e;
+        s_spErr[3] = sd_unlock(s_spSd) ? 1 : 0;
+        ok = free_space(s_spSd, "/vol/storage_mlc01", &v, &e);
+        s_spVal[1] = ok ? (long long) v : -1; s_spErr[1] = e;
+        ok = free_space(s_spSd, "/vol/storage_usb01", &v, &e);
+        s_spVal[2] = ok ? (long long) v : -1; s_spErr[2] = e;
+        if (s_spVal[0] < 0) {
+            ok = free_space(s_spSd, "/vol/external01", &v, &e);
+            if (ok) { s_spVal[0] = (long long) v; s_spErr[0] = 0; }
+        }
+        sd_end(s_spSd);
+    }
+    s_spState = 2;
+    return 0;
+}
+
+static void space_start() {
+    if (s_spState != 0) return;
+    s_spState = 1;
+    // Low priority: it can take close to a minute on a big SD card and must not slow the store.
+    memset(&s_spThread, 0, sizeof(s_spThread));
+    if (!OSCreateThread(&s_spThread, space_main, 0, nullptr, s_spStack + sizeof(s_spStack), sizeof(s_spStack), 30,
+                        (OSThreadAttributes) (OS_THREAD_ATTRIB_AFFINITY_ANY | OS_THREAD_ATTRIB_DETACHED))) {
+        s_spState = 2;
+        return;
+    }
+    OSSetThreadName(&s_spThread, "eShop-U space");
+    OSResumeThread(&s_spThread);
+}
+
+static void handle_space(int c) {
+    space_start();
+    char j[256];
+    snprintf(j, sizeof(j), "{\"ok\":1,\"busy\":%d,\"sd\":%lld,\"mlc\":%lld,\"usb\":%lld,\"e\":[%d,%d,%d,%d]}",
+             s_spState != 2, (long long) s_spVal[0], (long long) s_spVal[1], (long long) s_spVal[2],
+             s_spErr[0], s_spErr[1], s_spErr[2], s_spErr[3]);
     reply_json(c, j);
 }
 
@@ -1303,6 +1354,7 @@ static void handle(int c, int w) {
     else q = (char *) "";
 
     if (strcmp(path, "/__plugin__/alive") == 0) { reply(c, 200, "text/plain", "ok", 2); return; }
+    if (strcmp(path, "/__plugin__/space") == 0) { handle_space(c); return; }
     static int s_logged = 0;
     if (strncmp(path, "/__plugin__/", 12) == 0) {
         path += 11;
@@ -1433,7 +1485,7 @@ bool local_server_probe() {
 // The plugin's own threads must not trigger launch handling from the FS hooks.
 bool local_server_own_thread() {
     OSThread *t = OSGetCurrentThread();
-    if (t == &s_dlThread || t == &s_srvThread) return true;
+    if (t == &s_dlThread || t == &s_srvThread || t == &s_spThread) return true;
     for (int i = 0; i < NSLOTS; i++) if (t == &s_wThread[i]) return true;
     return false;
 }
@@ -1572,6 +1624,8 @@ void local_server_start() {
     if (s_dlState != DL_DONE && s_dlState != DL_ERROR) s_dlState = DL_IDLE; // a download cut by closing the eShop
     s_requests = 0;
     s_stopping = false;
+    s_spState = 0; // measure the free space again on this launch
+    space_start();
     if (s_listen >= 0) { // proxy mode: the socket is open already
         start_workers(s_listen);
         return;
