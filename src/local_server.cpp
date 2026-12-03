@@ -492,7 +492,7 @@ static void handle_ping(int c) {
         sd_end(s_srvSd);
     }
     snprintf(j, sizeof(j),
-             "{\"v\":\"1.1.3\",\"server\":\"%s\",\"port\":%d,\"user\":\"%s\",\"proxy\":%d,\"sd\":%d,\"mount\":%d,\"mocha\":%d,\"bgm\":\"%s\",\"season\":\"%s\",\"music\":[%s],\"nmusic\":%d,\"dl\":%d}",
+             "{\"v\":\"1.1.4\",\"server\":\"%s\",\"port\":%d,\"user\":\"%s\",\"proxy\":%d,\"sd\":%d,\"mount\":%d,\"mocha\":%d,\"bgm\":\"%s\",\"season\":\"%s\",\"music\":[%s],\"nmusic\":%d,\"dl\":%d}",
              g_cfg.host, g_cfg.port, s_user, s_proxy ? 1 : 0, sd ? 1 : 0, g_sd_mount_status, g_sd_mocha_status, g_cfg.bgm, season_now(), music, count, s_dlState);
     reply_json(c, j);
 }
@@ -1000,32 +1000,30 @@ static bool free_space(SdSession &s, const char *path, uint64_t *out, int *err) 
     return false;
 }
 
-// The free space query can take close to a minute (large SD cards), so it runs once per eShop
-// launch on its own thread, started with the store; /space answers at once with what is known
-// ("busy" until done). The values of the previous launch stay in plugin memory meanwhile.
+// Free space of the console memory and USB (where WUP channels go). Not the SD card: on a big
+// SD card the query took ~50 s and locked the file system for everyone meanwhile (the eShop
+// stopped loading). Runs on its own low-priority thread, only when a WUP channel's page asks;
+// /space answers at once ("busy" until done) with timings for diagnostics.
 static OSThread s_spThread __attribute__((aligned(16)));
 static uint8_t s_spStack[0x4000] __attribute__((aligned(16)));
 static SdSession s_spSd;
 static volatile int s_spState = 0; // 0 not started, 1 working, 2 done
-static volatile long long s_spVal[3] = {-1, -1, -1};
-static volatile int s_spErr[4] = {-999, -999, -999, 0};
+static volatile long long s_spVal[2] = {-1, -1};
+static volatile int s_spErr[3] = {-999, -999, 0};
+static volatile int s_spMs[2] = {0, 0};
 
 static int space_main(int, const char **) {
-    OSSleepTicks(OSMillisecondsToTicks(3000)); // let the eShop finish loading first
     uint64_t v = 0;
     int e = 0;
     if (sd_begin(s_spSd)) {
-        bool ok = free_space(s_spSd, s_spSd.mount, &v, &e);
-        if (!ok && strcmp(s_spSd.mount, "/vol/external01") != 0) ok = free_space(s_spSd, "/vol/external01", &v, &e);
-        s_spVal[0] = ok ? (long long) v : -1; s_spErr[0] = e;
-        s_spErr[3] = sd_unlock(s_spSd) ? 1 : 0;
-        ok = free_space(s_spSd, "/vol/storage_mlc01", &v, &e);
-        s_spVal[1] = ok ? (long long) v : -1; s_spErr[1] = e;
-        ok = free_space(s_spSd, "/vol/storage_usb01", &v, &e);
-        s_spVal[2] = ok ? (long long) v : -1; s_spErr[2] = e;
-        if (s_spVal[0] < 0) {
-            ok = free_space(s_spSd, "/vol/external01", &v, &e);
-            if (ok) { s_spVal[0] = (long long) v; s_spErr[0] = 0; }
+        s_spErr[2] = sd_unlock(s_spSd) ? 1 : 0;
+        static const char *const VOL[2] = {"/vol/storage_mlc01", "/vol/storage_usb01"};
+        for (int i = 0; i < 2; i++) {
+            OSTime t0 = OSGetTime();
+            bool ok = free_space(s_spSd, VOL[i], &v, &e);
+            s_spMs[i] = (int) OSTicksToMilliseconds(OSGetTime() - t0);
+            s_spVal[i] = ok ? (long long) v : -1;
+            s_spErr[i] = e;
         }
         sd_end(s_spSd);
     }
@@ -1036,7 +1034,6 @@ static int space_main(int, const char **) {
 static void space_start() {
     if (s_spState != 0) return;
     s_spState = 1;
-    // Low priority: it can take close to a minute on a big SD card and must not slow the store.
     memset(&s_spThread, 0, sizeof(s_spThread));
     if (!OSCreateThread(&s_spThread, space_main, 0, nullptr, s_spStack + sizeof(s_spStack), sizeof(s_spStack), 30,
                         (OSThreadAttributes) (OS_THREAD_ATTRIB_AFFINITY_ANY | OS_THREAD_ATTRIB_DETACHED))) {
@@ -1050,9 +1047,9 @@ static void space_start() {
 static void handle_space(int c) {
     space_start();
     char j[256];
-    snprintf(j, sizeof(j), "{\"ok\":1,\"busy\":%d,\"sd\":%lld,\"mlc\":%lld,\"usb\":%lld,\"e\":[%d,%d,%d,%d]}",
-             s_spState != 2, (long long) s_spVal[0], (long long) s_spVal[1], (long long) s_spVal[2],
-             s_spErr[0], s_spErr[1], s_spErr[2], s_spErr[3]);
+    snprintf(j, sizeof(j), "{\"ok\":1,\"busy\":%d,\"sd\":-1,\"mlc\":%lld,\"usb\":%lld,\"e\":[%d,%d,%d],\"ms\":[%d,%d]}",
+             s_spState != 2, (long long) s_spVal[0], (long long) s_spVal[1],
+             s_spErr[0], s_spErr[1], s_spErr[2], s_spMs[0], s_spMs[1]);
     reply_json(c, j);
 }
 
@@ -1624,8 +1621,7 @@ void local_server_start() {
     if (s_dlState != DL_DONE && s_dlState != DL_ERROR) s_dlState = DL_IDLE; // a download cut by closing the eShop
     s_requests = 0;
     s_stopping = false;
-    s_spState = 0; // measure the free space again on this launch
-    space_start();
+    if (s_spState == 2) s_spState = 0; // measure again on this launch (when a WUP page asks)
     if (s_listen >= 0) { // proxy mode: the socket is open already
         start_workers(s_listen);
         return;

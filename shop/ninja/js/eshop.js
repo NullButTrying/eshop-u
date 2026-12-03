@@ -8,7 +8,7 @@
  * Catalog: catalog.json (this store) + the Homebrew App Store list (hb-app.store), read through /__hbas__/.
  */
 (function () {
-  var VERSION = '1.1.3';
+  var VERSION = '1.1.4';
 
   // ------------------------------------------------------------------ utils
   function $(id) { return document.getElementById(id); }
@@ -618,18 +618,21 @@
     return [Math.max(0.1, b / 1024).toFixed(1), 'KB'];
   }
   function sizeHtml(b) { var p = sizeParts(b); return esc(p[0]) + ' <span class="unit unit-' + p[1].toLowerCase() + '">' + p[1] + '</span>'; }
+  // Free space is only measured for WUP channels (console memory or USB): measuring the SD card
+  // takes close to a minute on the console and blocks the file system meanwhile.
   function spaceHtml(it) {
     if (!it.download) return '';
-    loadSpace();
-    var need = needBytes(it), d = it.download, where = 'sd', free = SPACE ? SPACE.sd : -1;
-    if (d.dest === 'wup' && SPACE) {
-      if (SPACE.usb >= 0) { where = 'usb'; free = SPACE.usb; } else { where = 'mlc'; free = SPACE.mlc; }
+    var need = needBytes(it), d = it.download, wup = d.dest === 'wup', where = 'sd', free = -1;
+    if (wup) {
+      loadSpace();
+      if (SPACE) { if (SPACE.usb >= 0) { where = 'usb'; free = SPACE.usb; } else { where = 'mlc'; free = SPACE.mlc; } }
     }
     var known = free >= 0 && SPACE, ok = known && free >= need;
     var h = '<div class="tsec">' + esc(T('space_sec')) + '</div><div class="space">';
     if (known) h += '<div class="space-ok' + (ok ? '' : ' low') + '"><span class="' + (ok ? 'space-chk' : 'space-x') + '"></span>' + esc(T(ok ? 'space_ok' : 'space_low')) + '</div>';
     h += '<table class="space-t"><tr><td class="k">' + esc(T('space_need')) + '</td><td>' + (need ? sizeHtml(need) : '-') + '</td></tr>' +
-      '<tr><td class="k">' + esc(T('space_free')) + '</td><td>' + (known ? sizeHtml(free) + ' <span class="space-dev">(' + esc(T('dest_' + where)) + ')</span>' : '-') + '</td></tr></table></div>';
+      (wup ? '<tr><td class="k">' + esc(T('space_free')) + '</td><td>' + (known ? sizeHtml(free) + ' <span class="space-dev">(' + esc(T('dest_' + where)) + ')</span>' : esc(T('loading'))) + '</td></tr>' : '') +
+      '</table></div>';
     return h;
   }
 
