@@ -492,7 +492,7 @@ static void handle_ping(int c) {
         sd_end(s_srvSd);
     }
     snprintf(j, sizeof(j),
-             "{\"v\":\"1.1.4\",\"server\":\"%s\",\"port\":%d,\"user\":\"%s\",\"proxy\":%d,\"sd\":%d,\"mount\":%d,\"mocha\":%d,\"bgm\":\"%s\",\"season\":\"%s\",\"music\":[%s],\"nmusic\":%d,\"dl\":%d}",
+             "{\"v\":\"1.1.5\",\"server\":\"%s\",\"port\":%d,\"user\":\"%s\",\"proxy\":%d,\"sd\":%d,\"mount\":%d,\"mocha\":%d,\"bgm\":\"%s\",\"season\":\"%s\",\"music\":[%s],\"nmusic\":%d,\"dl\":%d}",
              g_cfg.host, g_cfg.port, s_user, s_proxy ? 1 : 0, sd ? 1 : 0, g_sd_mount_status, g_sd_mocha_status, g_cfg.bgm, season_now(), music, count, s_dlState);
     reply_json(c, j);
 }
@@ -1128,26 +1128,35 @@ static struct sockaddr_in s_up;
 static bool s_upOk = false;
 static int s_proxied = 0;
 
-static bool upstream_addr_locked() {
-    if (s_upOk) return true;
-    memset(&s_up, 0, sizeof(s_up));
-    s_up.sin_family = AF_INET;
-    s_up.sin_port   = htons(g_cfg.port);
-    if (RPLWRAP(inet_pton)(AF_INET, g_cfg.host, &s_up.sin_addr) != 1) {
-        struct hostent *he = RPLWRAP(gethostbyname)(g_cfg.host);
-        if (!he || !he->h_addr_list || !he->h_addr_list[0]) { diag("proxy: DNS fallo para %s", g_cfg.host); return false; }
-        memcpy(&s_up.sin_addr, he->h_addr_list[0], 4);
-    }
-    s_upOk = true;
+// Resolves host (IP or name) without holding any lock.
+static bool resolve(const char *host, int port, struct sockaddr_in *out) {
+    memset(out, 0, sizeof(*out));
+    out->sin_family = AF_INET;
+    out->sin_port   = htons(port);
+    if (RPLWRAP(inet_pton)(AF_INET, host, &out->sin_addr) == 1) return true;
+    struct hostent *he = RPLWRAP(gethostbyname)(host);
+    if (!he || !he->h_addr_list || !he->h_addr_list[0]) return false;
+    memcpy(&out->sin_addr, he->h_addr_list[0], 4);
     return true;
 }
 
 static bool upstream_addr(struct sockaddr_in *out) {
+    char host[64];
+    int port;
     OSLockMutex(&s_upMutex);
-    bool ok = upstream_addr_locked();
+    bool ok = s_upOk;
     if (ok) *out = s_up;
+    snprintf(host, sizeof(host), "%s", g_cfg.host);
+    port = g_cfg.port;
     OSUnlockMutex(&s_upMutex);
-    return ok;
+    if (ok) return true;
+    struct sockaddr_in a;
+    if (!resolve(host, port, &a)) { diag("proxy: DNS fallo para %s", host); return false; }
+    OSLockMutex(&s_upMutex);
+    if (strcmp(host, g_cfg.host) == 0 && port == g_cfg.port) { s_up = a; s_upOk = true; }
+    OSUnlockMutex(&s_upMutex);
+    *out = a;
+    return true;
 }
 
 static bool skip_header(const char *line, int len) {
@@ -1162,41 +1171,23 @@ static bool skip_header(const char *line, int len) {
 static struct sockaddr_in s_hbUp, s_glUp;
 static bool s_hbOk = false, s_glOk = false;
 
-static bool global_addr(struct sockaddr_in *out) {
+static bool cached_addr(struct sockaddr_in *cache, bool *okFlag, const char *host, struct sockaddr_in *out) {
     OSLockMutex(&s_upMutex);
-    if (!s_glOk) {
-        memset(&s_glUp, 0, sizeof(s_glUp));
-        s_glUp.sin_family = AF_INET;
-        s_glUp.sin_port   = htons(80);
-        struct hostent *he = RPLWRAP(gethostbyname)(GLOBAL_HOST);
-        if (he && he->h_addr_list && he->h_addr_list[0]) {
-            memcpy(&s_glUp.sin_addr, he->h_addr_list[0], 4);
-            s_glOk = true;
-        }
-    }
-    bool ok = s_glOk;
-    if (ok) *out = s_glUp;
+    bool ok = *okFlag;
+    if (ok) *out = *cache;
     OSUnlockMutex(&s_upMutex);
-    return ok;
-}
-
-static bool hbas_addr(struct sockaddr_in *out) {
+    if (ok) return true;
+    struct sockaddr_in a;
+    if (!resolve(host, 80, &a)) return false;
     OSLockMutex(&s_upMutex);
-    if (!s_hbOk) {
-        memset(&s_hbUp, 0, sizeof(s_hbUp));
-        s_hbUp.sin_family = AF_INET;
-        s_hbUp.sin_port   = htons(80);
-        struct hostent *he = RPLWRAP(gethostbyname)(HBAS_HOST);
-        if (he && he->h_addr_list && he->h_addr_list[0]) {
-            memcpy(&s_hbUp.sin_addr, he->h_addr_list[0], 4);
-            s_hbOk = true;
-        }
-    }
-    bool ok = s_hbOk;
-    if (ok) *out = s_hbUp;
+    *cache  = a;
+    *okFlag = true;
     OSUnlockMutex(&s_upMutex);
-    return ok;
+    *out = a;
+    return true;
 }
+static bool global_addr(struct sockaddr_in *out) { return cached_addr(&s_glUp, &s_glOk, GLOBAL_HOST, out); }
+static bool hbas_addr(struct sockaddr_in *out) { return cached_addr(&s_hbUp, &s_hbOk, HBAS_HOST, out); }
 
 // mode 1: /__hbas__/ goes to the App Store CDN; mode 2: /__global__/ goes to the global eShop-U
 // site (apps and news for everyone). The prefix is removed.
@@ -1207,17 +1198,40 @@ static void proxy(int c, const char *raw, uint8_t *pbuf, int pbufSize, int mode 
     if (!te || te - t > 1500 || t[0] != '/') { reply(c, 400, "text/plain", "bad", 3); return; }
     if (hb) t += 9;  // "/__hbas__/x" -> "/x"
     if (gl) t += 11; // "/__global__/x" -> "/x"
+    bool trace = s_proxied < 3; // the first requests of each launch, step by step
+    OSTime t0 = OSGetTime();
     struct sockaddr_in up;
     if (!(hb ? hbas_addr(&up) : gl ? global_addr(&up) : upstream_addr(&up))) { reply(c, 502, "text/plain", "dns", 3); return; }
+    int msAddr = (int) OSTicksToMilliseconds(OSGetTime() - t0);
     int s = RPLWRAP(socket)(AF_INET, SOCK_STREAM, IPPROTO_TCP);
     if (s < 0) { reply(c, 502, "text/plain", "socket", 6); return; }
-    if (RPLWRAP(connect)(s, (struct sockaddr *) &up, sizeof(up)) < 0) {
+    // Nonblocking connect with a 5 s limit: a dead network must not hold a worker forever.
+    bool conn = false;
+    if (s < NSYSNET_FD_SETSIZE) {
+        int one = 1;
+        RPLWRAP(setsockopt)(s, SOL_SOCKET, SO_NBIO, &one, sizeof(one));
+        RPLWRAP(connect)(s, (struct sockaddr *) &up, sizeof(up));
+        nsysnet_fd_set fs;
+        struct nsysnet_timeval tv = {5, 0};
+        NSYSNET_FD_ZERO(&fs); NSYSNET_FD_SET(s, &fs);
+        if (RPLWRAP(select)(s + 1, nullptr, &fs, nullptr, &tv) > 0) {
+            int err = 0;
+            socklen_t el = sizeof(err);
+            conn = RPLWRAP(getsockopt)(s, SOL_SOCKET, SO_ERROR, &err, &el) == 0 && err == 0;
+        }
+        RPLWRAP(setsockopt)(s, SOL_SOCKET, SO_BIO, &one, sizeof(one)); // back to blocking
+    } else {
+        conn = RPLWRAP(connect)(s, (struct sockaddr *) &up, sizeof(up)) >= 0;
+    }
+    int msConn = (int) OSTicksToMilliseconds(OSGetTime() - t0);
+    if (!conn) {
         RPLWRAP(socketclose)(s);
-        if (gl) s_glOk = false; else s_upOk = false; // resolve again next time
-        if (s_proxied < 3) diag("proxy: no se pudo conectar con %s:%d", g_cfg.host, g_cfg.port);
+        if (hb) s_hbOk = false; else if (gl) s_glOk = false; else s_upOk = false; // resolve again next time
+        if (trace) diag("proxy: no se pudo conectar (%s, %d ms)", hb ? HBAS_HOST : gl ? GLOBAL_HOST : g_cfg.host, msConn);
         reply(c, 502, "text/plain", "connect", 7);
         return;
     }
+    if (trace) diag("proxy: %.*s -> direccion %d ms, conectado %d ms", (int) (te - t > 50 ? 50 : te - t), t, msAddr, msConn);
     char *o = (char *) pbuf;
     int n = 0, cap = pbufSize - 64;
     n += snprintf(o + n, cap - n, "GET %.*s HTTP/1.0\r\n", (int) (te - t), t);
@@ -1242,13 +1256,23 @@ static void proxy(int c, const char *raw, uint8_t *pbuf, int pbufSize, int mode 
     n += snprintf(o + n, pbufSize - n, "Connection: close\r\n\r\n");
     if (send_all(s, o, n)) {
         for (;;) {
+            if (s < NSYSNET_FD_SETSIZE) { // at most 15 s without data from the server
+                nsysnet_fd_set fs;
+                struct nsysnet_timeval tv = {15, 0};
+                NSYSNET_FD_ZERO(&fs); NSYSNET_FD_SET(s, &fs);
+                if (RPLWRAP(select)(s + 1, &fs, nullptr, nullptr, &tv) <= 0) {
+                    if (trace) diag("proxy: el servidor no responde (15 s)");
+                    break;
+                }
+            }
             int r = RPLWRAP(recv)(s, pbuf, pbufSize, 0);
             if (r <= 0) break;
             if (!send_all(c, pbuf, r)) break;
         }
     }
     RPLWRAP(socketclose)(s);
-    if (++s_proxied <= 2) diag("proxy: %.*s servido", (int) (te - t > 60 ? 60 : te - t), t);
+    if (++s_proxied <= 3) diag("proxy: %.*s servido en %d ms", (int) (te - t > 50 ? 50 : te - t), t,
+                               (int) OSTicksToMilliseconds(OSGetTime() - t0));
 }
 
 // Store server chosen in the page's settings: /server?host=<name or IP>&port=<n>.
@@ -1617,6 +1641,8 @@ void local_server_stop(const char *why) {
 void local_server_start() {
     OSInitMutex(&s_apiMutex);
     OSInitMutex(&s_upMutex);
+    s_upOk = s_glOk = s_hbOk = false; // the network may have changed since the last launch
+    s_proxied = 0;
     socket_lib_init(); // already done by the applet; harmless
     if (s_dlState != DL_DONE && s_dlState != DL_ERROR) s_dlState = DL_IDLE; // a download cut by closing the eShop
     s_requests = 0;
