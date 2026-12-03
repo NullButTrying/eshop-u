@@ -493,7 +493,7 @@ static void handle_ping(int c) {
         sd_end(s_srvSd);
     }
     snprintf(j, sizeof(j),
-             "{\"v\":\"1.1.8\",\"server\":\"%s\",\"port\":%d,\"user\":\"%s\",\"proxy\":%d,\"sd\":%d,\"mount\":%d,\"mocha\":%d,\"bgm\":\"%s\",\"season\":\"%s\",\"music\":[%s],\"nmusic\":%d,\"dl\":%d}",
+             "{\"v\":\"1.1.9\",\"server\":\"%s\",\"port\":%d,\"user\":\"%s\",\"proxy\":%d,\"sd\":%d,\"mount\":%d,\"mocha\":%d,\"bgm\":\"%s\",\"season\":\"%s\",\"music\":[%s],\"nmusic\":%d,\"dl\":%d}",
              g_cfg.host, g_cfg.port, s_user, s_proxy ? 1 : 0, sd ? 1 : 0, g_sd_mount_status, g_sd_mocha_status, g_cfg.bgm, season_now(), music, count, s_dlState);
     reply_json(c, j);
 }

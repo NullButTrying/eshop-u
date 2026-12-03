@@ -50,7 +50,7 @@
 
 WUPS_PLUGIN_NAME("eShop-U");
 WUPS_PLUGIN_DESCRIPTION("Native eShop applet with custom content");
-WUPS_PLUGIN_VERSION("v1.1.8");
+WUPS_PLUGIN_VERSION("v1.1.9");
 WUPS_PLUGIN_AUTHOR("eithancrea");
 WUPS_PLUGIN_LICENSE("MIT");
 
@@ -564,7 +564,8 @@ static void trace_open(const char *path, char kind) {
     if (n > 0 && len + n < (int) sizeof(g_trace)) g_traceLen = len + n;
 }
 
-static OSTime g_open_time = 0; // last time after_open started a launch
+static OSTime g_open_time = 0;  // last time after_open started a launch
+static OSTime g_initial_at = 0; // last launch started by initial.oma
 
 static void after_open(const char *path) {
     // Any open variant and path form ("vol/content/initial.oma", "/vol/content/initial.oma").
@@ -579,17 +580,27 @@ static void after_open(const char *path) {
         !strstr(path, "content/initial.oma"))
         return;
     // closing: only a real new start (initial.oma) counts
+    bool initial = strstr(path, "content/initial.oma") != nullptr;
     if (g_exit_at != 0 && OSTicksToMilliseconds(OSGetTime() - g_exit_at) < 15000) {
-        if (!strstr(path, "content/initial.oma")) return;
+        if (!initial) return;
         g_exit_at = 0;
     }
-    bool fresh = g_spots > 0 && (g_open_time == 0 || OSTicksToMilliseconds(OSGetTime() - g_open_time) > 5000) && fresh_launch(path);
-    if (fresh || (strstr(path, "content/initial.oma") &&
-        !(g_open_time != 0 && OSTicksToMilliseconds(OSGetTime() - g_open_time) < 30000 && server_ok()))) {
+    // initial.oma is only opened by a real start, so it ALWAYS gets a new server and a new URL,
+    // whatever is left from before (a server set up while the eShop closed looks alive for a
+    // while but dies with it: a quick reopen then loaded forever). Only the sync/async pair of
+    // the same open, a few ms apart, is skipped.
+    if (initial && g_initial_at != 0 && OSTicksToMilliseconds(OSGetTime() - g_initial_at) < 3000) return;
+    bool fresh = !initial && g_spots > 0 && (g_open_time == 0 || OSTicksToMilliseconds(OSGetTime() - g_open_time) > 5000) &&
+                 fresh_launch(path);
+    if (fresh || initial) {
         g_open_time = OSGetTime();
+        if (initial) {
+            g_initial_at  = g_open_time;
+            g_srv_down_at = 0;
+        }
         g_scanning = true;
         diag_reset();
-        diag("eShop abierta (eShop-U v1.1.8) por %s", fresh ? "URL original en memoria" : "initial.oma");
+        diag("eShop abierta (eShop-U v1.1.9) por %s", fresh ? "URL original en memoria" : "initial.oma");
         load_config_in_eshop();
         diag("ini: %s | SD mount=%d mocha=%d | servidor=%s | bgm=%s | musica SD=%s | stream applet=%s",
              g_ini_inproc == 1 ? "leido" : (g_ini_inproc == -1 ? "SD no accesible" : "no leido"), g_sd_mount_status,
@@ -758,7 +769,7 @@ static WUPSConfigAPICallbackStatus cfg_open(WUPSConfigCategoryHandle root) {
           WUPSCONFIG_API_RESULT_SUCCESS;
     ok &= WUPSConfigItemBoolean_AddToCategory(root, "rebuild", "Volver a leer los juegos instalados al cerrar", false, false, cb_rebuild) ==
           WUPSCONFIG_API_RESULT_SUCCESS;
-    WUPSConfigItemStub_AddToCategory(root, "eShop-U v1.1.8 - mas opciones en la tienda: Configuracion");
+    WUPSConfigItemStub_AddToCategory(root, "eShop-U v1.1.9 - mas opciones en la tienda: Configuracion");
     return ok ? WUPSCONFIG_API_CALLBACK_RESULT_SUCCESS : WUPSCONFIG_API_CALLBACK_RESULT_ERROR;
 }
 
@@ -792,7 +803,7 @@ static void cfg_close() {
 }
 
 INITIALIZE_PLUGIN() {
-    log_line("==== eShop-U v1.1.8 cargado ====");
+    log_line("==== eShop-U v1.1.9 cargado ====");
     load_config();
     NotificationModule_InitLibrary();
     WUPSConfigAPIOptionsV1 opts = {.name = "eShop-U"};
