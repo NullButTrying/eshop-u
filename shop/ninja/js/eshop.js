@@ -226,6 +226,7 @@
     function next() { if (i < list.length) im.src = list[i++]; }
     im.onload = function () {
       MII = im.src;
+      uploadMii(MII);
       var side = $('mii-side'); if (side) side.src = MII;
       var all = document.getElementsByTagName('img');
       for (var k = 0; k < all.length; k++) if (hasClass(all[k], 'mm2-mii')) all[k].src = MII;
@@ -233,6 +234,21 @@
     im.onerror = next;
     next();
   }
+
+  // Global reviews show each writer's Mii. The eShop's browser only reaches 127.0.0.1, so the plugin
+  // sends this console's Mii to the reviews server (/grev/mii_up), at most once a week,
+  // and the pictures come back through the plugin at /__rev__/mii/<pid>.png.
+  function uploadMii(src) {
+    if (!PLUG || !LOCAL || src.indexOf(LOCAL) !== 0) return; // the plugin adds the account itself
+    var pid = PID || PLUG.pid || PLUG.user || 'me';
+    var last = load('miiUp', null), now = new Date().getTime();
+    if (last && last.pid === pid && now - last.t < 7 * 864e5) return;
+    api('/grev/mii_up', function (j) {
+      if (j && j.ok) save('miiUp', { pid: pid, t: now });
+      report('mii-up:' + (j ? (j.ok ? 'ok' : j.err) : lastApiError));
+    }, 20000);
+  }
+
 
   // ------------------------------------------------------------------ state
   var data = { title: 'eShop-U', balance: '$0.00', items: [], news: [], sections: [] };
@@ -1922,8 +1938,12 @@
     var w = Math.max(0, Math.min(100, Math.round(v * 2) / 2 / 5 * 100));
     return '<span class="stars stars-' + size + '"><span class="stars-on" style="width:' + w + '%"></span></span>';
   }
-  // Other people's Mii pictures exist only on a store's own server (copied from its consoles).
-  function miiSrc(r, global) { return r.mine && MII ? MII : (r.pid && !global ? '/mii/' + r.pid + '.png' : 'img/mii.svg'); }
+  // Other people's Mii pictures: from the global reviews server, or a store's own server (copied from its consoles).
+  function miiSrc(r, global) {
+    if (r.mine && MII) return MII;
+    if (!r.pid) return 'img/mii.svg';
+    return global ? (LOCAL && LOCAL !== '/__plugin__' ? LOCAL : '') + '/__rev__/mii/' + r.pid + '.png' : '/mii/' + r.pid + '.png'; // global: uploaded by each console
+  }
   function pct(a, b) { return a + b ? Math.round(a * 100 / (a + b)) : 50; }
   function barHtml(l, r, lt, rt) {
     var p = pct(l, r);

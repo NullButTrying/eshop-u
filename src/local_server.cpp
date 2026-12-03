@@ -494,7 +494,7 @@ static void handle_ping(int c) {
         sd_end(s_srvSd);
     }
     snprintf(j, sizeof(j),
-             "{\"v\":\"1.4.0\",\"server\":\"%s\",\"port\":%d,\"user\":\"%s\",\"proxy\":%d,\"sd\":%d,\"mount\":%d,\"mocha\":%d,\"bgm\":\"%s\",\"season\":\"%s\",\"music\":[%s],\"nmusic\":%d,\"dl\":%d,\"assets\":%d}",
+             "{\"v\":\"1.4.1\",\"server\":\"%s\",\"port\":%d,\"user\":\"%s\",\"proxy\":%d,\"sd\":%d,\"mount\":%d,\"mocha\":%d,\"bgm\":\"%s\",\"season\":\"%s\",\"music\":[%s],\"nmusic\":%d,\"dl\":%d,\"assets\":%d}",
              g_cfg.host, g_cfg.port, s_user, s_proxy ? 1 : 0, sd ? 1 : 0, g_sd_mount_status, g_sd_mocha_status, g_cfg.bgm, season_now(), music, count, s_dlState, assets_count());
     reply_json(c, j);
 }
@@ -569,6 +569,8 @@ static void url_append(char *o, int &n, int cap, const char *s) {
     }
     o[n] = 0;
 }
+static volatile bool s_miiSent = false; // this console's Mii was uploaded during this boot
+static int mii_post();
 static void handle_grev(int c, const char *what, const char *q) {
     static const char *const OK[] = {"reviews", "review", "review_del", "ratings", "me"};
     bool known = false;
@@ -602,6 +604,12 @@ static void handle_grev(int c, const char *what, const char *q) {
         if ((got = __sync_bool_compare_and_swap(&s_grevBusy, 0, 1))) break;
     if (!got) { reply_json(c, "{\"ok\":0,\"err\":\"net\"}"); return; }
     s_grevInst  = g_es_instance;
+    static int s_miiTries = 0;
+    if (!s_miiSent && s_miiTries < 2) { // this console's Mii, for the reviews on other consoles
+        s_miiTries++;
+        s_grevStart = OSGetTime();
+        mii_post();
+    }
     s_grevStart = OSGetTime();
     int detail  = 0;
     int len     = http_get(REVIEWS_HOST, path, s_grevBuf, sizeof(s_grevBuf) - 1, &detail, grev_keep);
@@ -610,6 +618,59 @@ static void handle_grev(int c, const char *what, const char *q) {
                              (int) OSTicksToMilliseconds(OSGetTime() - s_grevStart));
     if (len <= 0 || s_grevBuf[0] != '{') { s_grevBusy = 0; reply_json(c, "{\"ok\":0,\"err\":\"net\"}"); return; }
     reply(c, 200, "application/json", s_grevBuf, len); // the JSON says ok or err
+    s_grevBusy = 0;
+}
+
+// /__plugin__/grev/mii_up: the plugin sends this console's Mii (as BMP) to the reviews server, so other
+// consoles see it next to its reviews. The page can't: the eShop's browser only reaches 127.0.0.1.
+// Sends the Mii; the caller holds s_grevBusy. The answer (JSON) is left in s_grevBuf. -100: no Mii.
+static int mii_post() {
+    const uint8_t *t = s_miiTga;
+    uint32_t size = s_miiLen;
+    if (size < 18 || t[2] != 2 || (t[16] != 32 && t[16] != 24) || !s_pid) return -100;
+    uint32_t w = t[12] | (t[13] << 8), h = t[14] | (t[15] << 8), bpp = t[16];
+    uint32_t off = 18 + t[0], data = w * h * (bpp / 8);
+    if (off + data > size) return -100;
+    uint8_t hd[54];
+    memset(hd, 0, sizeof(hd));
+    auto le32 = [&](int at, uint32_t v) { hd[at] = v; hd[at + 1] = v >> 8; hd[at + 2] = v >> 16; hd[at + 3] = v >> 24; };
+    hd[0] = 'B';
+    hd[1] = 'M';
+    le32(2, 54 + data);
+    le32(10, 54);
+    le32(14, 40);
+    le32(18, w);
+    le32(22, (t[17] & 0x20) ? (uint32_t) -(int32_t) h : h);
+    hd[26] = 1;
+    hd[28] = (uint8_t) bpp;
+    le32(34, data);
+    char path[300];
+    int n = snprintf(path, sizeof(path), "/mii?pid=%u&user=", (unsigned) s_pid);
+    url_append(path, n, sizeof(path), s_user);
+    n += snprintf(path + n, sizeof(path) - n, "&name=");
+    url_append(path, n, sizeof(path), s_miiName);
+    OSTime t0  = OSGetTime();
+    int detail = 0;
+    int len    = http_post(REVIEWS_HOST, path, hd, 54, t + off, (int) data, s_grevBuf, sizeof(s_grevBuf) - 1, &detail, grev_keep);
+    bool ok    = len > 0 && s_grevBuf[0] == '{' && strstr((const char *) s_grevBuf, "\"ok\":1");
+    if (len > 0) s_grevBuf[len] = 0;
+    diag("mii subido: %d (HTTP %d) %s en %d ms", len, detail, ok ? "ok" : len > 0 ? (const char *) s_grevBuf : "-",
+         (int) OSTicksToMilliseconds(OSGetTime() - t0));
+    if (ok) s_miiSent = true;
+    return len > 0 && s_grevBuf[0] == '{' ? len : (len > 0 ? -7 : len);
+}
+
+static void handle_mii_up(int c) {
+    bool got = false;
+    for (OSTime w0 = OSGetTime(); !s_closing && OSTicksToMilliseconds(OSGetTime() - w0) < GREV_WAIT_MS; OSSleepTicks(OSMillisecondsToTicks(50)))
+        if ((got = __sync_bool_compare_and_swap(&s_grevBusy, 0, 1))) break;
+    if (!got) { reply_json(c, "{\"ok\":0,\"err\":\"net\"}"); return; }
+    s_grevInst  = g_es_instance;
+    s_grevStart = OSGetTime();
+    int len     = mii_post();
+    if (len == -100) { s_grevBusy = 0; reply_json(c, "{\"ok\":0,\"err\":\"nomii\"}"); return; }
+    if (len <= 0) { s_grevBusy = 0; reply_json(c, "{\"ok\":0,\"err\":\"net\"}"); return; }
+    reply(c, 200, "application/json", s_grevBuf, len);
     s_grevBusy = 0;
 }
 
@@ -1279,20 +1340,25 @@ static bool cached_addr(struct sockaddr_in *cache, bool *okFlag, const char *hos
 }
 static bool global_addr(struct sockaddr_in *out) { return cached_addr(&s_glUp, &s_glOk, GLOBAL_HOST, out); }
 static bool hbas_addr(struct sockaddr_in *out) { return cached_addr(&s_hbUp, &s_hbOk, HBAS_HOST, out); }
+static struct sockaddr_in s_rvUp;
+static bool s_rvOk = false;
+static bool rev_addr(struct sockaddr_in *out) { return cached_addr(&s_rvUp, &s_rvOk, REVIEWS_HOST, out); }
 
 // mode 1: /__hbas__/ goes to the App Store CDN; mode 2: /__global__/ goes to the global eShop-U
-// site (apps and news for everyone). The prefix is removed.
+// site (apps and news for everyone); mode 3: /__rev__/ goes to the reviews server (Mii pictures).
+// The prefix is removed.
 static void proxy(int c, const char *raw, uint8_t *pbuf, int pbufSize, int mode = 0) {
-    bool hb = mode == 1, gl = mode == 2;
+    bool hb = mode == 1, gl = mode == 2, rv = mode == 3;
     // Target = text between "GET " and the next space, as sent by the browser.
     const char *t = raw + 4, *te = strchr(t, ' ');
     if (!te || te - t > 1500 || t[0] != '/') { reply(c, 400, "text/plain", "bad", 3); return; }
     if (hb) t += 9;  // "/__hbas__/x" -> "/x"
     if (gl) t += 11; // "/__global__/x" -> "/x"
+    if (rv) t += 8;  // "/__rev__/x" -> "/x"
     bool trace = s_proxied < 3; // the first requests of each launch, step by step
     OSTime t0 = OSGetTime();
     struct sockaddr_in up;
-    if (!(hb ? hbas_addr(&up) : gl ? global_addr(&up) : upstream_addr(&up))) { reply(c, 502, "text/plain", "dns", 3); return; }
+    if (!(hb ? hbas_addr(&up) : gl ? global_addr(&up) : rv ? rev_addr(&up) : upstream_addr(&up))) { reply(c, 502, "text/plain", "dns", 3); return; }
     int msAddr = (int) OSTicksToMilliseconds(OSGetTime() - t0);
     int s = RPLWRAP(socket)(AF_INET, SOCK_STREAM, IPPROTO_TCP);
     if (s < 0) { reply(c, 502, "text/plain", "socket", 6); return; }
@@ -1317,8 +1383,8 @@ static void proxy(int c, const char *raw, uint8_t *pbuf, int pbufSize, int mode 
     int msConn = (int) OSTicksToMilliseconds(OSGetTime() - t0);
     if (!conn) {
         RPLWRAP(socketclose)(s);
-        if (hb) s_hbOk = false; else if (gl) s_glOk = false; else s_upOk = false; // resolve again next time
-        if (trace) diag("proxy: no se pudo conectar (%s, %d ms)", hb ? HBAS_HOST : gl ? GLOBAL_HOST : g_cfg.host, msConn);
+        if (hb) s_hbOk = false; else if (gl) s_glOk = false; else if (rv) s_rvOk = false; else s_upOk = false; // resolve again next time
+        if (trace) diag("proxy: no se pudo conectar (%s, %d ms)", hb ? HBAS_HOST : gl ? GLOBAL_HOST : rv ? REVIEWS_HOST : g_cfg.host, msConn);
         reply(c, 502, "text/plain", "connect", 7);
         return;
     }
@@ -1328,6 +1394,7 @@ static void proxy(int c, const char *raw, uint8_t *pbuf, int pbufSize, int mode 
     n += snprintf(o + n, cap - n, "GET %.*s HTTP/1.0\r\n", (int) (te - t), t);
     if (hb) n += snprintf(o + n, cap - n, "Host: " HBAS_HOST "\r\n");
     else if (gl) n += snprintf(o + n, cap - n, "Host: " GLOBAL_HOST "\r\n");
+    else if (rv) n += snprintf(o + n, cap - n, "Host: " REVIEWS_HOST "\r\n");
     else if (g_cfg.port == 80) n += snprintf(o + n, cap - n, "Host: %s\r\n", g_cfg.host);
     else n += snprintf(o + n, cap - n, "Host: %s:%d\r\n", g_cfg.host, g_cfg.port);
     const char *line = strstr(raw, "\r\n");
@@ -1471,6 +1538,7 @@ static void handle(int c, int w) {
     }
     else if (strncmp(path, "/__hbas__/", 10) == 0) { proxy(c, raw, s_pbuf[w], sizeof(s_pbuf[w]), 1); return; }
     else if (strncmp(path, "/__global__/", 12) == 0) { proxy(c, raw, s_pbuf[w], sizeof(s_pbuf[w]), 2); return; }
+    else if (strncmp(path, "/__rev__/mii/", 13) == 0) { proxy(c, raw, s_pbuf[w], sizeof(s_pbuf[w]), 3); return; }
     else if (s_proxy) {
         // The original eShop images the console got for itself (assets.cpp), from memory.
         uint32_t alen = 0;
@@ -1479,6 +1547,7 @@ static void handle(int c, int w) {
         proxy(c, raw, s_pbuf[w], sizeof(s_pbuf[w]));
         return;
     }
+    if (strcmp(path, "/grev/mii_up") == 0) { handle_mii_up(c); return; }
     if (strncmp(path, "/grev/", 6) == 0) { handle_grev(c, path + 6, q); return; } // own thread, no lock
     OSLockMutex(&s_apiMutex);
 

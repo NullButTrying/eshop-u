@@ -148,18 +148,26 @@ int https_get(const char *host, const char *path, uint8_t *buf, int cap, int *de
     return parse_answer(buf, got, detail);
 }
 
-int http_get(const char *host, const char *path, uint8_t *buf, int cap, int *detail, KeepGoing keepGoing) {
+// Plain HTTP request: GET when body is null, otherwise POST of head+body (two pieces, sent back to back).
+static int http_req(const char *host, const char *path, const uint8_t *head, int headLen, const uint8_t *body, int bodyLen,
+                    uint8_t *buf, int cap, int *detail, KeepGoing keepGoing) {
     *detail = 0;
     Conn c  = {tcp_connect(host, 80, keepGoing), keepGoing};
     if (c.sock < 0) return -1;
-    char req[1100];
-    int n = snprintf(req, sizeof(req), "GET %s HTTP/1.0\r\nHost: %s\r\nUser-Agent: eShop-U\r\nConnection: close\r\n\r\n", path, host);
+    char req[1300];
+    int n = head || body
+        ? snprintf(req, sizeof(req), "POST %s HTTP/1.0\r\nHost: %s\r\nUser-Agent: eShop-U\r\nContent-Type: application/octet-stream\r\n"
+                   "Content-Length: %d\r\nConnection: close\r\n\r\n", path, host, headLen + bodyLen)
+        : snprintf(req, sizeof(req), "GET %s HTTP/1.0\r\nHost: %s\r\nUser-Agent: eShop-U\r\nConnection: close\r\n\r\n", path, host);
     int res = n > 0 && n < (int) sizeof(req) ? 0 : -3, got = 0;
-    for (int sent = 0; res == 0 && sent < n;) {
-        int r = wait_sock(c, false, 10000) ? RPLWRAP(send)(c.sock, req + sent, n - sent, 0) : -1;
-        if (r <= 0) res = -3;
-        else sent += r;
-    }
+    const uint8_t *parts[3] = {(const uint8_t *) req, head, body};
+    int lens[3] = {n, head ? headLen : 0, body ? bodyLen : 0};
+    for (int k = 0; k < 3 && res == 0; k++)
+        for (int sent = 0; res == 0 && sent < lens[k];) {
+            int r = wait_sock(c, false, 10000) ? RPLWRAP(send)(c.sock, parts[k] + sent, lens[k] - sent, 0) : -1;
+            if (r <= 0) res = -3;
+            else sent += r;
+        }
     while (res == 0) {
         if (got >= cap) { res = -6; break; }
         if (!wait_sock(c, true, 15000)) { res = -4; break; }
@@ -171,4 +179,13 @@ int http_get(const char *host, const char *path, uint8_t *buf, int cap, int *det
     RPLWRAP(socketclose)(c.sock);
     if (res != 0) return res;
     return parse_answer(buf, got, detail);
+}
+
+int http_get(const char *host, const char *path, uint8_t *buf, int cap, int *detail, KeepGoing keepGoing) {
+    return http_req(host, path, nullptr, 0, nullptr, 0, buf, cap, detail, keepGoing);
+}
+
+int http_post(const char *host, const char *path, const uint8_t *head, int headLen, const uint8_t *body, int bodyLen,
+              uint8_t *buf, int cap, int *detail, KeepGoing keepGoing) {
+    return http_req(host, path, head, headLen, body, bodyLen, buf, cap, detail, keepGoing);
 }

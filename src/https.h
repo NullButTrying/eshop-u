@@ -18,3 +18,6 @@ int https_get(const char *host, const char *path, uint8_t *buf, int cap, int *de
 // Same, over plain HTTP (port 80): no cryptography at all. Used inside the eShop, where the TLS
 // handshake's maths (ECDSA/ECDHE on this CPU) froze the browser.
 int http_get(const char *host, const char *path, uint8_t *buf, int cap, int *detail, KeepGoing keepGoing);
+// POST head+body (application/octet-stream) over plain HTTP; the answer like http_get.
+int http_post(const char *host, const char *path, const uint8_t *head, int headLen, const uint8_t *body, int bodyLen,
+              uint8_t *buf, int cap, int *detail, KeepGoing keepGoing);
