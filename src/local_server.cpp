@@ -493,7 +493,7 @@ static void handle_ping(int c) {
         sd_end(s_srvSd);
     }
     snprintf(j, sizeof(j),
-             "{\"v\":\"1.1.10\",\"server\":\"%s\",\"port\":%d,\"user\":\"%s\",\"proxy\":%d,\"sd\":%d,\"mount\":%d,\"mocha\":%d,\"bgm\":\"%s\",\"season\":\"%s\",\"music\":[%s],\"nmusic\":%d,\"dl\":%d}",
+             "{\"v\":\"1.1.11\",\"server\":\"%s\",\"port\":%d,\"user\":\"%s\",\"proxy\":%d,\"sd\":%d,\"mount\":%d,\"mocha\":%d,\"bgm\":\"%s\",\"season\":\"%s\",\"music\":[%s],\"nmusic\":%d,\"dl\":%d}",
              g_cfg.host, g_cfg.port, s_user, s_proxy ? 1 : 0, sd ? 1 : 0, g_sd_mount_status, g_sd_mocha_status, g_cfg.bgm, season_now(), music, count, s_dlState);
     reply_json(c, j);
 }
@@ -1355,11 +1355,13 @@ static void handle_server(int c, const char *q) {
     reply_json(c, ok ? "{\"ok\":1}" : "{\"ok\":1,\"saved\":0}");
 }
 
+static bool wait_readable(int s, int ms, int gen = 0);
 static void handle(int c, int w) {
     char *req = s_req[w];
     char *raw = s_raw[w];
     int have = 0;
     while (have < 4096 - 1) {
+        if (!wait_readable(c, 10000)) break; // nothing in 10 s (or the eShop is closing)
         int n = RPLWRAP(recv)(c, req + have, 4096 - 1 - have, 0);
         if (n <= 0) break;
         have += n;
@@ -1423,11 +1425,38 @@ static volatile int s_gen = 0;            // current generation
 static volatile int s_setAlive[NSETS];    // threads of each set still running
 static int s_curSet = -1;
 
+// Waits up to ms for s to have data (or a connection). False on timeout, error or a new launch.
+static bool wait_readable(int s, int ms, int gen) { // declared before handle()
+    if (s < 0 || s >= NSYSNET_FD_SETSIZE) return true; // cannot select: let the call block
+    for (int t = 0; t < ms; t += 500) {
+        if (gen && gen != s_gen) return false;
+        nsysnet_fd_set fs;
+        struct nsysnet_timeval tv = {0, 500000};
+        NSYSNET_FD_ZERO(&fs);
+        NSYSNET_FD_SET(s, &fs);
+        int r = RPLWRAP(select)(s + 1, &fs, nullptr, nullptr, &tv);
+        if (r > 0) return true;
+        if (r < 0) return false;
+    }
+    return false;
+}
+
 static void serve_loop(int slot, int gen, int ls) {
     int set = slot / NWORKERS, bad = 0;
     __atomic_add_fetch(&s_setAlive[set], 1, __ATOMIC_SEQ_CST);
     for (;;) {
-        int c = RPLWRAP(accept)(ls, nullptr, nullptr);
+        if (gen != s_gen) break;           // a new launch has its own threads
+        if (s_stopping) { g_srv_state = 0; break; }
+        nsysnet_fd_set fs;
+        struct nsysnet_timeval tv = {0, 500000};
+        int r = 1;
+        if (ls < NSYSNET_FD_SETSIZE) {
+            NSYSNET_FD_ZERO(&fs);
+            NSYSNET_FD_SET(ls, &fs);
+            r = RPLWRAP(select)(ls + 1, &fs, nullptr, nullptr, &tv);
+            if (r == 0) continue;          // nothing yet: check again
+        }
+        int c = r > 0 ? RPLWRAP(accept)(ls, nullptr, nullptr) : -1;
         bool current = gen == s_gen;
         if (c >= 0) {
             bad = 0;
@@ -1442,16 +1471,28 @@ static void serve_loop(int slot, int gen, int ls) {
         static int s_acceptErr = 0;
         int e = RPLWRAP(socketlasterr)();
         // accept failing means the eShop is closing (error 50, 43...): from now on no SD writes
-        if (current) g_diag_quiet = true;
+        g_diag_quiet = true;
         if (s_acceptErr++ < 3) diag("servidor: accept fallo (%d) hilo %d", e, slot);
         if (++bad >= 10) { // the eShop is closing (socket library gone): this launch is over
             g_srv_state = 0;
-            if (current && g_srv_down_at == 0) g_srv_down_at = OSGetTime();
+            if (g_srv_down_at == 0) g_srv_down_at = OSGetTime();
             break;
         }
         OSSleepTicks(OSMillisecondsToTicks(50));
     }
-    __atomic_sub_fetch(&s_setAlive[set], 1, __ATOMIC_SEQ_CST);
+    // The last thread of this launch closes the listening socket, so the port is free again for
+    // the next launch (a socket left open kept port 80 busy and the next page never loaded).
+    if (__atomic_sub_fetch(&s_setAlive[set], 1, __ATOMIC_SEQ_CST) == 0) {
+        bool mine = false;
+        int want = ls;
+        if (__atomic_compare_exchange_n(&s_lsock, &want, -1, false, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST)) mine = true;
+        want = ls;
+        if (__atomic_compare_exchange_n(&s_listen, &want, -1, false, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST)) mine = true;
+        if (mine) {
+            RPLWRAP(shutdown)(ls, 2);
+            RPLWRAP(socketclose)(ls);
+        }
+    }
 }
 static volatile int s_startLs = -1;
 static int worker_main(int arg, const char **) {
@@ -1577,19 +1618,18 @@ static int s_ownerUpid = -1;
 int local_server_open_proxy(bool enable) {
     // The eShop is often kept in memory between launches: the previous launch's listening socket
     // is then still open in this process and holds its port. Close it first.
-    if (s_ownerUpid >= 0 && (int) OSGetUPID() == s_ownerUpid) {
+    s_gen = s_gen + 1; // threads of the previous launch leave within 0.5 s and close their socket
+    for (int i = 0; (s_setAlive[0] || s_setAlive[1]) && i < 100; i++) OSSleepTicks(OSMillisecondsToTicks(30));
+    if (s_setAlive[0] || s_setAlive[1]) diag("proxy: hilos anteriores aun activos: %d + %d", (int) s_setAlive[0], (int) s_setAlive[1]);
+    else {
+        // no thread left to close it: close the previous socket here
         int old = s_lsock >= 0 ? s_lsock : s_listen;
-        if (old >= 0) {
-            s_stopping = true;
+        if (old >= 0 && s_ownerUpid >= 0 && (int) OSGetUPID() == s_ownerUpid) {
             RPLWRAP(shutdown)(old, 2);
             int r = RPLWRAP(socketclose)(old);
             diag("proxy: socket anterior cerrado (%d)", r);
         }
     }
-    s_gen = s_gen + 1; // threads of the previous launch leave after their next accept()
-    // a free set of threads is needed for this launch (wait up to 1.5 s)
-    for (int i = 0; free_set() < 0 && i < 50; i++) OSSleepTicks(OSMillisecondsToTicks(30));
-    if (s_setAlive[0] || s_setAlive[1]) diag("proxy: hilos anteriores aun activos: %d + %d", (int) s_setAlive[0], (int) s_setAlive[1]);
     s_ownerUpid = -1;
     s_listen = -1;
     s_lsock  = -1;

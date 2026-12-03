@@ -132,6 +132,7 @@ static bool fetch_rev(char *out, size_t cap) {
 }
 
 static int watch_main(int, const char **) {
+    if (!s_lit[0]) led(false); // an older version left the slow pulse on: turn it off
     load_seen();
     save_seen();
     OSTime next = OSGetTime() + OSMillisecondsToTicks(FIRST_CHECK_MS);
