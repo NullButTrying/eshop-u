@@ -916,3 +916,8 @@ body.v-title #main { padding-top: 0; }
 #topbar .news-dot { display: none; position: absolute; right: -22px; top: -16px; width: 45px; height: 45px; margin: 0;
   background-position: 0 -78px; pointer-events: none; }
 .ncard.nread .ntitle { top: 30px; }
+
+/* v1.1.1: global notice ticker above the two big programs */
+.ticker { position: relative; height: 44px; margin: 0 0 14px; overflow: hidden; border-radius: 10px; background: #fff;
+  box-shadow: 0 2px 4px rgba(0,0,0,.18); }
+#ticker-txt { position: absolute; left: -2000px; top: 0; line-height: 44px; white-space: nowrap; font-size: 21px; font-weight: bold; color: #e05a00; }

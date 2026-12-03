@@ -26,6 +26,8 @@ import os
 import shutil
 import subprocess
 import sys
+import time
+import urllib.error
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -74,11 +76,48 @@ def nintendo_asset(rel):
     return rel.startswith("img/geisha/") and name.endswith(".png") and not name.startswith("cc_")
 
 
+def fingerprint(c):
+    """Identifies the published content (apps, news, notice, name), to tell if the site is up to date."""
+    keep = {k: c.get(k) for k in ("title", "notice", "items", "featured", "news", "sections", "categories")}
+    return hashlib.sha1(json.dumps(keep, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()[:16]
+
+
+def site_status():
+    """Asks the published site itself: is it on surge, and is it what the panel has now?"""
+    import urllib.request
+    url = "http://%s/global.json" % SITE
+    out = {"url": url, "online": False, "current": False}
+    try:
+        req = urllib.request.Request(url + "?t=%d" % int(time.time()), headers={"User-Agent": "eShop-U admin", "Cache-Control": "no-cache"})
+        with urllib.request.urlopen(req, timeout=10) as r:
+            out["code"] = r.status
+            out["server"] = r.headers.get("Server", "")
+            g = json.loads(r.read().decode("utf-8"))
+        out["online"] = g.get("site") == SITE
+        out["current"] = out["online"] and g.get("pub") == fingerprint(admin.catalog())
+        out["news"] = len(g.get("news", []))
+        out["apps"] = len(g.get("items", []))
+    except urllib.error.HTTPError as e:
+        out["code"] = e.code
+        out["err"] = "El sitio no existe todavía (HTTP %d): publícalo." % e.code if e.code == 404 else "HTTP %d" % e.code
+    except Exception as e:  # noqa: BLE001 - shown to the owner as is
+        out["err"] = str(e)
+    return out
+
+
+def api_site(q):
+    return dict(site_status(), ok=1)
+
+
 def build():
     """Write the static site to global/out. Returns the number of files."""
-    if os.path.isdir(OUT):
-        shutil.rmtree(OUT)
-    os.makedirs(OUT)
+    os.makedirs(OUT, exist_ok=True)
+    for name in os.listdir(OUT):  # empty it (the folder itself may be in use, e.g. open in Explorer)
+        p = os.path.join(OUT, name)
+        if os.path.isdir(p):
+            shutil.rmtree(p)
+        else:
+            os.remove(p)
     n = 0
     for root, _dirs, files in os.walk(NINJA):
         for f in files:
@@ -97,10 +136,11 @@ def build():
             n += sum(len(f) for _r, _d, f in os.walk(os.path.join(OUT, sub)))
     c = admin.catalog()
     c["site"] = SITE
+    c["pub"] = fingerprint(c)
     admin.write_json(os.path.join(OUT, "catalog.json"), c)
     rev = hashlib.sha1(json.dumps([[n.get("title"), n.get("date"), n.get("body")] for n in c.get("news", [])],
                                   ensure_ascii=False).encode("utf-8")).hexdigest()[:16]
-    g = {"news_rev": rev, "site": SITE, "title": c.get("title", "eShop-U"), "items": c.get("items", []),
+    g = {"news_rev": rev, "pub": c["pub"], "site": SITE, "title": c.get("title", "eShop-U"), "items": c.get("items", []),
          "featured": c.get("featured", []), "news": c.get("news", [])}
     if c.get("notice"):
         g["notice"] = c["notice"]
@@ -144,10 +184,17 @@ def api_publish(q):
     log = "\n".join(l for l in log.splitlines() if l.strip())[-3000:]
     if code != 0:
         raise ValueError("surge falló:\n" + log)
-    return {"ok": 1, "files": n, "site": SITE, "log": log}
+    st = {}
+    for _ in range(6):  # surge may take a few seconds to serve the new copy
+        st = site_status()
+        if st["current"]:
+            break
+        time.sleep(3)
+    return {"ok": 1, "files": n, "site": SITE, "log": log, "status": st}
 
 
 admin.API["publish"] = api_publish
+admin.API["site"] = api_site
 for k in ("users", "ban", "user_del", "reviews", "review_del"):  # no users or reviews on a static site
     admin.API.pop(k, None)
 

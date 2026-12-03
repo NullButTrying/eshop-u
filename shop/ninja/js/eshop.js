@@ -492,6 +492,7 @@
   views.home = function () {
     var h = '', i, it;
     // Featured: this store's picks, then the most downloaded Aroma apps.
+    if (GNOTICE) { h += '<div class="ticker"><span id="ticker-txt">' + esc(GNOTICE) + '</span></div>'; ticker(); }
     var feat = [];
     for (i = 0; i < (data.featured || []).length; i++) if (byId[data.featured[i]]) feat.push(byId[data.featured[i]]);
     var ar = hbCat('aroma');
@@ -2433,7 +2434,22 @@
   // Global eShop-U content (apps, news and a notice for everyone, whatever store they use), read
   // through the plugin at /__global__/. Skipped when this store is the global site itself.
   function gpath(u) { return typeof u === 'string' && u.charAt(0) === '/' && u.indexOf('/__') !== 0 ? '/__global__' + u : u; }
-  var GREV = '';
+  var GREV = '', GNOTICE = '';
+
+  // Ticker of the global notice: the text crosses the bar from left to right in steps
+  // (not a smooth scroll), forever.
+  var tickX = null, tickTimer = null;
+  function ticker() {
+    if (tickTimer) return;
+    tickTimer = setInterval(function () {
+      var t = $('ticker-txt');
+      if (!t) { tickX = null; return; }
+      var w = t.offsetWidth, box = t.parentNode.offsetWidth;
+      if (tickX === null || tickX > box) tickX = -w;
+      t.style.left = tickX + 'px';
+      tickX += 24;
+    }, 220);
+  }
   function newsSeen() {
     if (PLUG && GREV) api('/newsseen?rev=' + encodeURIComponent(GREV), function () {});
   }
@@ -2446,6 +2462,10 @@
       if (x.status === 200) { try { g = JSON.parse(x.responseText); } catch (e) {} }
       report('global:' + (g ? 'ok' : 'http-' + x.status), true);
       if (g && g.news_rev) { GREV = g.news_rev; newsSeen(); }
+      if (g && g.notice && !BANNED) {
+        GNOTICE = String(g.notice).replace(/\s*\n\s*/g, '   \u00b7   ');
+        if (parseHash().view === 'home') route();
+      }
       if (!g || (g.site && data.site === g.site)) return;
       var i, n = 0, items = g.items || [];
       for (i = 0; i < items.length; i++) {
@@ -2476,10 +2496,6 @@
       var seenNews = {};
       for (i = 0; i < data.news.length; i++) if (data.news[i]) seenNews[data.news[i].title + '|' + data.news[i].date] = 1;
       for (i = gn.length - 1; i >= 0; i--) { if (gn[i] && !seenNews[gn[i].title + '|' + gn[i].date]) { gn[i].global = true; data.news.unshift(gn[i]); } }
-      if (g.notice && load('notice_g', '') !== g.notice && !dialogOpen && !BANNED) {
-        save('notice_g', g.notice);
-        dialog('<b>eShop-U</b><br>' + esc(g.notice).replace(/\n/g, '<br>'));
-      }
       var v = parseHash().view;
       if ((n || gn.length) && (v === 'home' || v === 'news' || v === 'title' || v === 'list')) route();
     };

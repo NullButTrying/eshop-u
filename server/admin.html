@@ -113,6 +113,20 @@ function go(t) {
   VIEWS[t]().catch(e => { if (e.message !== "login") $("#main").innerHTML = `<div class="card err">${esc(e.message)}</div>`; });
 }
 
+// Global mode: the published site, checked on surge itself.
+function showStatus(st) {
+  const el = $("#sstat");
+  if (!el) return;
+  el.className = "";
+  el.innerHTML = st.online
+    ? `<span class="pill ok">En línea en surge</span> ${st.current ? `<span class="pill ok">Al día</span>` : `<span class="pill bad">Hay cambios sin publicar</span>`}
+       <p class="muted">${esc(st.url)} · HTTP ${esc(st.code)}${st.server ? " · servidor " + esc(st.server) : ""} · ${st.apps} programas · ${st.news} noticias</p>`
+    : `<span class="pill bad">No está en línea</span> <span class="muted">${esc(st.err || "La respuesta no es de este sitio.")}</span>`;
+}
+async function siteStatus() {
+  try { showStatus(await api("site")); } catch (e) { if (e.message !== "login") showStatus({ online: false, err: e.message }); }
+}
+
 // ------------------------------------------------------------------ views
 const VIEWS = {
   async overview() {
@@ -126,7 +140,9 @@ const VIEWS = {
         ${j.notice ? `<p><span class="pill">Aviso global activo</span> ${esc(j.notice)}</p>` : ""}
         <div class="tiles"><div class="tile"><div class="n">${j.apps}</div><div class="l">programas</div></div>
         <div class="tile"><div class="n">${j.news}</div><div class="l">noticias</div></div></div>
-        <p>Los cambios no llegan a las consolas hasta que pulses <b>Publicar</b>.</p></div>`;
+        <p>Los cambios no llegan a las consolas hasta que pulses <b>Publicar</b>.</p></div>
+        <div class="card"><h3>Estado en surge</h3><div id="sstat" class="muted">Comprobando http://${esc(SITE)}…</div></div>`;
+      siteStatus();
       return;
     }
     $("#main").innerHTML = `<div class="card"><h2>${esc(j.title)}</h2>
@@ -207,12 +223,15 @@ const VIEWS = {
       <p>La primera vez, en una terminal de este PC: <code>npx surge login</code> (crea tu cuenta gratis o inicia sesión).
       Si alguien ya tiene el dominio, cambia <code>ESHOPU_GLOBAL</code> y <code>GLOBAL_HOST</code> en <code>src/config.h</code>.</p>
       <p class="flex"><button class="pri" id="pub">Publicar ahora</button><button id="dry">Solo generar copia</button></p>
-      <pre id="plog" class="muted" style="white-space:pre-wrap"></pre></div>`;
+      <pre id="plog" class="muted" style="white-space:pre-wrap"></pre></div>
+      <div class="card"><h3>Estado en surge</h3><div id="sstat" class="muted">Comprobando http://${esc(SITE)}…</div></div>`;
+    siteStatus();
     const run = dry => act(async () => {
       $("#plog").textContent = dry ? "Generando…" : "Publicando… (puede tardar un minuto)";
       document.querySelectorAll("#main button").forEach(b => b.disabled = true);
       try { const r = await api("publish", { dry });
-        $("#plog").textContent = r.files + " archivos.\n" + (r.log || "") + (dry ? "\n" + r.out : "\nPublicado en http://" + r.site); }
+        $("#plog").textContent = r.files + " archivos.\n" + (r.log || "") + (dry ? "\n" + r.out : "\nPublicado en http://" + r.site);
+        if (r.status) showStatus(r.status); }
       catch (e) { $("#plog").textContent = e.message; throw e; }
       finally { document.querySelectorAll("#main button").forEach(b => b.disabled = false); }
     }, dry ? "Copia generada" : "Publicado");
