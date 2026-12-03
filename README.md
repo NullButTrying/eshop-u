@@ -6,8 +6,6 @@ your installed games, news and reviews, with the look of the original store.
 > Unofficial project, not affiliated with Nintendo. It does not sell or download commercial games;
 > purchases use a simulated balance.
 
-*Español más abajo.*
-
 ## What it does
 
 - Opens the native eShop applet (through Pretendo) and shows the eShop-U store instead of the error.
@@ -21,7 +19,7 @@ your installed games, news and reviews, with the look of the original store.
 ## Requirements
 
 - A Wii U with **Aroma**, **Mocha**, and **Inkay** (Pretendo Network).
-- A PC with **Python 3** on the same network, or any host that serves plain HTTP (see `docs/PUBLICAR.md`).
+- A PC with **Python 3** on the same network, or any host that serves plain HTTP (see [docs/HOSTING.md](docs/HOSTING.md)).
 
 ## Install
 
@@ -39,7 +37,7 @@ your installed games, news and reviews, with the look of the original store.
 
 Open `http://localhost/admin` on the server PC. The first time, create the password; this only works from that PC. After that you can sign in from any device on the network.
 
-Guide: [docs/SERVIDOR_PROPIO.md](docs/SERVIDOR_PROPIO.md).
+Guide: [docs/OWN_SERVER.md](docs/OWN_SERVER.md).
 
 ## Build
 
@@ -64,12 +62,3 @@ wsl -d Ubuntu -- bash scripts/build-wsl.sh
 
 [GPL-3.0](LICENSE)
 
----
-
-## Español
-
-eShop-U vuelve a abrir la eShop nativa de tu Wii U con tu propio contenido: homebrew, plugins, canales homebrew (WUP), tus juegos instalados, noticias y reseñas. No vende ni descarga juegos comerciales, y el saldo es simulado.
-
-- **Instalación:** pasos 1 a 5 de arriba.
-- **Tu propio servidor y portal de administración:** [docs/SERVIDOR_PROPIO.md](docs/SERVIDOR_PROPIO.md).
-- **Publicar la tienda en internet:** [docs/PUBLICAR.md](docs/PUBLICAR.md).
