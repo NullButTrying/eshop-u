@@ -1,8 +1,10 @@
 # Running your own eShop-U server
 
-Anyone can host their own store. The Wii U loads the page, the catalog, the programs, the prices and the reviews from that server.
+This is **optional**. With no setup, the plugin already uses the default store `eshop-u.surge.sh`, and the console needs nothing else: no PC and no Python.
 
-Without one, the plugin uses the default store `eshop-u.surge.sh`. Global apps and news from that site are also added to your store; your `/admin` manages only your own server.
+A server of your own is for a store with your own apps, users and reviews. The Wii U then loads the page, the catalog, the programs, the prices and the reviews from it, and it needs a PC with Python 3.
+
+With your own server, global apps and news from the default store are also added to your store; your `/admin` manages only your own server.
 
 ## 1. Start the server
 
@@ -79,6 +81,15 @@ You can also edit `shop/catalog.json` directly. Each program is an entry in `"it
 
 Programs from the Homebrew App Store also appear automatically.
 
+From the command line instead of the portal:
+
+```
+python tools/add_app.py C:\path\myapp.wuhb --id myapp --name "My App" --dest apps --icon icon.png --banner banner.png --screens shot1.png shot2.png --desc "What it does"
+```
+
+It copies the file to `shop/files/` and the images to `shop/img/<id>/`, and computes the SHA-256 the plugin checks after downloading.
+Only publish homebrew you made, or whose license allows redistribution (include its credits).
+
 ## 4. Connect the Wii U
 
 In the store, go to **Settings → Store server**:
@@ -130,3 +141,9 @@ A homebrew channel packaged as a WUP is installed to the console memory or a USB
 ## What it does not do
 
 - It cannot be used to distribute commercial games: packages with a commercial game ID are refused.
+
+## Security
+
+- The plugin only downloads files from the server set in `server=`, only into `wiiu/apps` or the Aroma plugins folder, only `.wuhb` / `.rpx` / `.wps` (and homebrew WUP packages), and checks the SHA-256.
+- The plugin's local server listens on `127.0.0.1` only, so other devices on the network cannot reach it.
+- The connection to your server is plain HTTP: the Wii U eShop cannot open modern HTTPS.

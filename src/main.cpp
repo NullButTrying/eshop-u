@@ -24,6 +24,7 @@
 #include "config.h"
 #include "local_server.h"
 #include "news_watch.h"
+#include "assets.h"
 #include "sdfs.h"
 
 #include <wups.h>
@@ -53,7 +54,7 @@
 
 WUPS_PLUGIN_NAME("eShop-U");
 WUPS_PLUGIN_DESCRIPTION("Native eShop applet with custom content");
-WUPS_PLUGIN_VERSION("v1.2.0");
+WUPS_PLUGIN_VERSION("v1.3.0");
 WUPS_PLUGIN_AUTHOR("eithancrea");
 WUPS_PLUGIN_LICENSE("MIT");
 
@@ -151,7 +152,9 @@ static const char DEFAULT_INI[] =
         "override_nintendo=0\n"
         "# Musica de fondo: auto (por temporada, archivos en wiiu/eshop-u/music), BGM_WOOD_MAIN,\n"
         "# BGM_WOOD_SETTING, BGM_WOOD_BOOT_0 o sd:<nombre> (wiiu/eshop-u/music/<nombre>.bfstm)\n"
-        "bgm=auto\n";
+        "bgm=auto\n"
+        "# 1 = descargar las imagenes originales de la eShop la primera vez (uso personal), 0 = no\n"
+        "assets=1\n";
 
 static char *trim(char *s) {
     while (*s == ' ' || *s == '\t') s++;
@@ -203,6 +206,8 @@ bool parse_config_text(const char *text, Config &cfg) {
             cfg.proxy = atoi(val) != 0;
         } else if (strcmp(key, "override_nintendo") == 0) {
             cfg.override_nintendo = atoi(val) != 0;
+        } else if (strcmp(key, "assets") == 0) {
+            cfg.assets = atoi(val) != 0;
         } else if (strcmp(key, "bgm") == 0 && bgm_value_ok(val)) {
             snprintf(cfg.bgm, sizeof(cfg.bgm), "%s", val);
         }
@@ -538,7 +543,7 @@ static void after_open(const char *path) {
         g_setup_inst = g_es_instance;
         g_scanning = true;
         diag_reset();
-        diag("eShop abierta (eShop-U v1.2.0) por %s, instancia %u", fresh ? "URL original en memoria" : "initial.oma",
+        diag("eShop abierta (eShop-U v1.3.0) por %s, instancia %u", fresh ? "URL original en memoria" : "initial.oma",
              (unsigned) g_es_instance);
         diag("ini (leido en el menu): %s | servidor=%s | bgm=%s | musica SD=%s | stream applet=%s",
              g_ini_inproc == 1 ? "si" : "no", g_cfg.host, g_cfg.bgm, g_bgm_sdrel[0] ? g_bgm_sdrel : "-",
@@ -737,7 +742,7 @@ static WUPSConfigAPICallbackStatus cfg_open(WUPSConfigCategoryHandle root) {
           WUPSCONFIG_API_RESULT_SUCCESS;
     ok &= WUPSConfigItemBoolean_AddToCategory(root, "rebuild", "Volver a leer los juegos instalados al cerrar", false, false, cb_rebuild) ==
           WUPSCONFIG_API_RESULT_SUCCESS;
-    WUPSConfigItemStub_AddToCategory(root, "eShop-U v1.2.0 - mas opciones en la tienda: Configuracion");
+    WUPSConfigItemStub_AddToCategory(root, "eShop-U v1.3.0 - mas opciones en la tienda: Configuracion");
     return ok ? WUPSCONFIG_API_CALLBACK_RESULT_SUCCESS : WUPSCONFIG_API_CALLBACK_RESULT_ERROR;
 }
 
@@ -771,7 +776,7 @@ static void cfg_close() {
 }
 
 INITIALIZE_PLUGIN() {
-    log_line("==== eShop-U v1.2.0 cargado ====");
+    log_line("==== eShop-U v1.3.0 cargado ====");
     load_config();
     NotificationModule_InitLibrary();
     WUPSConfigAPIOptionsV1 opts = {.name = "eShop-U"};
@@ -809,6 +814,7 @@ ON_APPLICATION_START() {
         log_line("Mii copiado para la eShop: %d | juegos guardados la vez anterior: %d", n, g_cache_result);
         local_server_cache_titles();
         news_watch_start();
+        assets_start(); // original eShop images: load, or get them the first time
     } else {
         load_config(); // pick up ini edits made over FTP
     }
@@ -819,6 +825,7 @@ ON_APPLICATION_START() {
 ON_RELEASE_FOREGROUND() {
     if (!is_wii_u_menu()) return;
     news_watch_pause(true);
+    assets_pause(true);
 }
 
 // The Wii U Menu has the screen again: the applet closed, and its process with it. Every thread
@@ -832,15 +839,18 @@ ON_ACQUIRED_FOREGROUND() {
     prepare_launch();
     log_line("Menu de Wii U recupera la pantalla: applet cerrado (instancia %u -> %u)", (unsigned) before, (unsigned) g_es_instance);
     news_watch_pause(false);
+    assets_pause(false);
 }
 
 ON_APPLICATION_REQUESTS_EXIT() {
     news_watch_stop();
+    assets_stop();
     local_server_stop("salida pedida");
 }
 
 ON_APPLICATION_ENDS() {
     news_watch_stop();
+    assets_stop();
     local_server_stop("app terminada");
 }
 

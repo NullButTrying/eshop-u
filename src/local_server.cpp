@@ -1,6 +1,7 @@
 #include "local_server.h"
 #include "config.h"
 #include "news_watch.h"
+#include "assets.h"
 #include "sdfs.h"
 #include "sha256.h"
 #include "md5.h"
@@ -492,8 +493,8 @@ static void handle_ping(int c) {
         sd_end(s_srvSd);
     }
     snprintf(j, sizeof(j),
-             "{\"v\":\"1.2.0\",\"server\":\"%s\",\"port\":%d,\"user\":\"%s\",\"proxy\":%d,\"sd\":%d,\"mount\":%d,\"mocha\":%d,\"bgm\":\"%s\",\"season\":\"%s\",\"music\":[%s],\"nmusic\":%d,\"dl\":%d}",
-             g_cfg.host, g_cfg.port, s_user, s_proxy ? 1 : 0, sd ? 1 : 0, g_sd_mount_status, g_sd_mocha_status, g_cfg.bgm, season_now(), music, count, s_dlState);
+             "{\"v\":\"1.3.0\",\"server\":\"%s\",\"port\":%d,\"user\":\"%s\",\"proxy\":%d,\"sd\":%d,\"mount\":%d,\"mocha\":%d,\"bgm\":\"%s\",\"season\":\"%s\",\"music\":[%s],\"nmusic\":%d,\"dl\":%d,\"assets\":%d}",
+             g_cfg.host, g_cfg.port, s_user, s_proxy ? 1 : 0, sd ? 1 : 0, g_sd_mount_status, g_sd_mocha_status, g_cfg.bgm, season_now(), music, count, s_dlState, assets_count());
     reply_json(c, j);
 }
 
@@ -1382,7 +1383,14 @@ static void handle(int c, int w) {
     }
     else if (strncmp(path, "/__hbas__/", 10) == 0) { proxy(c, raw, s_pbuf[w], sizeof(s_pbuf[w]), 1); return; }
     else if (strncmp(path, "/__global__/", 12) == 0) { proxy(c, raw, s_pbuf[w], sizeof(s_pbuf[w]), 2); return; }
-    else if (s_proxy) { proxy(c, raw, s_pbuf[w], sizeof(s_pbuf[w])); return; }
+    else if (s_proxy) {
+        // The original eShop images the console got for itself (assets.cpp), from memory.
+        uint32_t alen = 0;
+        const uint8_t *img = assets_find(path, &alen);
+        if (img) { reply(c, 200, "image/png", img, (int) alen); return; }
+        proxy(c, raw, s_pbuf[w], sizeof(s_pbuf[w]));
+        return;
+    }
     OSLockMutex(&s_apiMutex);
 
     if (strcmp(path, "/ping") == 0) handle_ping(c);

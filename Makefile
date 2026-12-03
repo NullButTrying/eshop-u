@@ -29,7 +29,7 @@ CXXFLAGS := $(CFLAGS) -std=c++20 -fno-exceptions -fno-rtti
 ASFLAGS  := -g $(ARCH)
 LDFLAGS  = -g $(ARCH) $(RPXSPECS) -Wl,-Map,$(notdir $*.map) -T$(WUMS_ROOT)/share/libkernel.ld $(WUPSSPECS)
 
-LIBS     := -lmocha -lnotifications -lkernel -lwups -lz -lwut
+LIBS     := -lmocha -lnotifications -lkernel -lwups -lmbedtls -lmbedx509 -lmbedcrypto -lz -lwut
 LIBDIRS  := $(PORTLIBS) $(WUPS_ROOT) $(WUT_ROOT) $(WUT_ROOT)/usr $(WUMS_ROOT)
 
 #-------------------------------------------------------------------------------

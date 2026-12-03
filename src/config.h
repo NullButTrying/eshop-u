@@ -13,6 +13,7 @@ struct Config {
     char host[64]          = GLOBAL_HOST;
     int port               = 80;
     char bgm[40]           = "auto";     // auto | BGM_WOOD_MAIN | BGM_WOOD_SETTING | BGM_WOOD_BOOT_0 | sd:<name>
+    bool assets            = true;       // get the original eShop images on the console (assets.cpp)
 };
 
 extern Config g_cfg;

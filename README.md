@@ -27,29 +27,37 @@ your installed games, news and reviews, with the look of the original store.
 ## Requirements
 
 - A Wii U with **Aroma**, **Mocha**, and **Inkay** (Pretendo Network).
-- A PC with **Python 3** on the same network, or any host that serves plain HTTP (see [docs/HOSTING.md](docs/HOSTING.md)).
+
+That's all: no PC, no Python and no server of your own. The plugin already comes with a default store.
 
 ## Install
 
-1. Build `eshop-u.wps` (see below), or download it from Releases.
-2. Copy it to `sd:/wiiu/environments/aroma/plugins/`.
-3. Open the eShop on the Wii U. With no setup it opens the default store, `eshop-u.surge.sh`.
+1. Download `eshop-u.wps` from [Releases](https://github.com/eithancrea-true/eshop-u/releases) (or build it, see below).
+2. Copy it to `sd:/wiiu/environments/aroma/plugins/` and restart the console.
+3. Open the eShop. It opens the default store, `eshop-u.surge.sh`, with no setup.
 
-To use your own store instead:
+The first time the console is online, the plugin gets the original eShop look by itself: it downloads
+the store's images (personal use, from a public archive of the original eShop) and reads the background
+from the eShop applet already on your console. They are saved to `sd:/wiiu/eshop-u/img/`. To turn this
+off, set `assets=0` in `sd:/wiiu/eshop-u.ini`.
 
-1. On the PC, from this folder:
-   ```
-   python tools/get_assets.py        # original eShop images, personal use (optional)
-   python server/shop_server.py      # the store, on port 80
-   ```
-2. In `sd:/wiiu/eshop-u.ini` set `server=<PC IP>` (and `port=` if it is not 80). You can also set this from the plugin menu (L + Down + SELECT) or in the store under Settings → Store server.
+## Your own store (optional)
+
+Only if you want a store of your own, with your own apps, users and reviews. This part does need a PC
+with **Python 3** running the server:
+
+```
+python server/shop_server.py      # the store, on port 80
+```
+
+Then point the console at it in the store, under **Settings → Store server** (or `server=<PC IP>` in
+`sd:/wiiu/eshop-u.ini`, or the plugin menu: L + Down + SELECT). Guide: [docs/OWN_SERVER.md](docs/OWN_SERVER.md).
 
 ## Admin portal
 
-Open `http://localhost/admin` on the server PC. The first time, create the password; this only works from that PC. After that you can sign in from any device on the network.
+For your own store: open `http://localhost/admin` on the server PC. The first time, create the password; this only works from that PC. After that you can sign in from any device on the network.
 
 Guide: [docs/OWN_SERVER.md](docs/OWN_SERVER.md).
-
 
 ## Build
 
@@ -68,7 +76,7 @@ wsl -d Ubuntu -- bash scripts/build-wsl.sh
 - [wut](https://github.com/devkitPro/wut) (devkitPro)
 - [Homebrew App Store](https://hb-app.store) (fortheusers.org)
 - Card logos: Wikimedia Commons. They are trademarks of their owners.
-- Wii U and Nintendo eShop are trademarks of Nintendo. Nintendo's images and sounds are **not included**: `tools/get_assets.py` downloads the images for personal use.
+- Wii U and Nintendo eShop are trademarks of Nintendo. Nintendo's images and sounds are **not included**: each console downloads the images for personal use (the plugin does it, or `tools/get_assets.py` for a PC server).
 
 ## License
 
