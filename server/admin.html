@@ -1,0 +1,259 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>eShop-U · Administración</title>
+<style>
+  :root { --bg:#f4f5f7; --card:#fff; --ink:#1d2330; --muted:#677084; --line:#e1e4ea; --accent:#f7891e; --accent2:#d96f08; --bad:#c9342f; --ok:#2e8b57; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:14px/1.45 system-ui, "Segoe UI", sans-serif; background:var(--bg); color:var(--ink); }
+  header { display:flex; align-items:center; gap:16px; padding:12px 24px; background:#fff; border-bottom:1px solid var(--line); position:sticky; top:0; z-index:5; }
+  header b { font-size:17px; } header b span { color:var(--accent); }
+  nav { display:flex; gap:4px; flex-wrap:wrap; }
+  nav a { padding:7px 12px; border-radius:7px; color:var(--muted); text-decoration:none; cursor:pointer; }
+  nav a.on { background:#fff3e6; color:var(--accent2); font-weight:600; }
+  header .sp { flex:1; }
+  main { max-width:1100px; margin:24px auto; padding:0 20px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:18px 20px; margin-bottom:18px; }
+  h2 { margin:0 0 14px; font-size:18px; } h3 { margin:0 0 10px; font-size:15px; }
+  .tiles { display:grid; grid-template-columns:repeat(auto-fill,minmax(150px,1fr)); gap:12px; }
+  .tile { background:#fff; border:1px solid var(--line); border-radius:10px; padding:14px; }
+  .tile .n { font-size:26px; font-weight:700; } .tile .l { color:var(--muted); font-size:12px; }
+  table { width:100%; border-collapse:collapse; } th, td { text-align:left; padding:8px 6px; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { color:var(--muted); font-weight:600; font-size:12px; }
+  button, .btn { font:inherit; border:1px solid var(--line); background:#fff; padding:6px 12px; border-radius:7px; cursor:pointer; }
+  button.pri { background:var(--accent); border-color:var(--accent); color:#fff; font-weight:600; } button.pri:hover { background:var(--accent2); }
+  button.bad { color:var(--bad); border-color:#f0c7c5; }
+  input, textarea, select { font:inherit; padding:7px 9px; border:1px solid var(--line); border-radius:7px; width:100%; background:#fff; }
+  textarea { min-height:90px; resize:vertical; }
+  label { display:block; font-size:12px; color:var(--muted); margin:10px 0 4px; }
+  .row { display:grid; grid-template-columns:1fr 1fr; gap:12px; } .row3 { display:grid; grid-template-columns:1fr 1fr 1fr; gap:12px; }
+  .pill { display:inline-block; padding:1px 8px; border-radius:20px; font-size:12px; background:#eef0f4; color:var(--muted); }
+  .pill.bad { background:#fde8e7; color:var(--bad); } .pill.ok { background:#e4f4ea; color:var(--ok); }
+  .muted { color:var(--muted); } .err { color:var(--bad); min-height:20px; margin-top:8px; }
+  .apps { display:grid; grid-template-columns:repeat(auto-fill,minmax(240px,1fr)); gap:12px; }
+  .app { display:flex; gap:10px; border:1px solid var(--line); border-radius:10px; padding:10px; background:#fff; cursor:pointer; }
+  .app img, .app .ph { width:64px; height:64px; border-radius:8px; object-fit:cover; background:#eef0f4; flex:none; }
+  .shots { display:flex; gap:8px; flex-wrap:wrap; margin-top:6px; } .shots img { height:60px; border-radius:6px; }
+  .login { max-width:380px; margin:12vh auto; }
+  .toast { position:fixed; right:20px; bottom:20px; background:#1d2330; color:#fff; padding:10px 16px; border-radius:8px; opacity:0; transition:.2s; }
+  .toast.on { opacity:1; }
+  .flex { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+  progress { width:100%; }
+</style>
+</head>
+<body>
+<div id="app"></div>
+<div class="toast" id="toast"></div>
+<script>
+"use strict";
+let TOKEN = sessionStorage.getItem("eshopu-admin") || "";
+let TAB = "overview";
+const $ = (s, el = document) => el.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const when = t => t ? new Date(t * 1000).toLocaleString() : "-";
+
+async function api(what, body) {
+  const r = await fetch("/admin/api/" + what, { method: "POST",
+    headers: { "Content-Type": "application/json", "X-Admin": TOKEN }, body: JSON.stringify(body || {}) });
+  const j = await r.json().catch(() => ({ ok: 0, err: "HTTP " + r.status }));
+  if (r.status === 401) { TOKEN = ""; sessionStorage.removeItem("eshopu-admin"); start(); throw new Error("login"); }
+  if (!j.ok) throw new Error(j.err || "Error");
+  return j;
+}
+async function upload(id, kind, file) {
+  const name = file.name.replace(/[^A-Za-z0-9._-]/g, "_");
+  const r = await fetch(`/admin/api/upload?id=${encodeURIComponent(id)}&kind=${kind}&name=${encodeURIComponent(name)}`,
+    { method: "POST", headers: { "X-Admin": TOKEN }, body: file });
+  const j = await r.json().catch(() => ({ ok: 0, err: "HTTP " + r.status }));
+  if (!j.ok) throw new Error(j.err || "Error al subir");
+  return j;
+}
+function toast(msg) { const t = $("#toast"); t.textContent = msg; t.classList.add("on"); clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove("on"), 2500); }
+async function act(fn, ok) { try { await fn(); if (ok) toast(ok); } catch (e) { if (e.message !== "login") alert(e.message); } }
+
+// ------------------------------------------------------------------ login
+async function start() {
+  const s = await (await fetch("/admin/api/state", { headers: { "X-Admin": TOKEN } })).json();
+  if (s.logged) return shell();
+  const setup = s.setup;
+  $("#app").innerHTML = `<div class="card login"><h2>eShop-U · Administración</h2>
+    ${setup && !s.local ? `<p>Crea la contraseña abriendo <b>http://localhost/admin</b> en el PC del servidor.</p>` : `
+    <p class="muted">${setup ? "Primera vez: crea la contraseña del administrador (mínimo 8 caracteres)." : "Introduce la contraseña del administrador."}</p>
+    <form id="f"><label>Contraseña</label><input type="password" id="pw" autocomplete="${setup ? "new-password" : "current-password"}" autofocus>
+    ${setup ? `<label>Repetir contraseña</label><input type="password" id="pw2" autocomplete="new-password">` : ""}
+    <p><button class="pri">${setup ? "Crear y entrar" : "Entrar"}</button></p><div class="err" id="e"></div></form>`}</div>`;
+  const f = $("#f");
+  if (f) f.onsubmit = async ev => {
+    ev.preventDefault();
+    if (setup && $("#pw").value !== $("#pw2").value) { $("#e").textContent = "Las contraseñas no coinciden."; return; }
+    try { const j = await api(setup ? "setup" : "login", { password: $("#pw").value }); TOKEN = j.token; sessionStorage.setItem("eshopu-admin", TOKEN); shell(); }
+    catch (e) { $("#e").textContent = e.message; }
+  };
+}
+
+const TABS = [["overview", "Resumen"], ["users", "Usuarios"], ["items", "Programas"], ["news", "Noticias"], ["reviews", "Reseñas"], ["store", "Tienda"]];
+function shell() {
+  $("#app").innerHTML = `<header><b>eShop-<span>U</span> admin</b><nav>${TABS.map(([k, l]) => `<a data-t="${k}">${l}</a>`).join("")}</nav>
+    <div class="sp"></div><button id="out">Salir</button></header><main id="main"></main>`;
+  document.querySelectorAll("nav a").forEach(a => a.onclick = () => go(a.dataset.t));
+  $("#out").onclick = () => { TOKEN = ""; sessionStorage.removeItem("eshopu-admin"); start(); };
+  go(TAB);
+}
+function go(t) {
+  TAB = t;
+  document.querySelectorAll("nav a").forEach(a => a.classList.toggle("on", a.dataset.t === t));
+  $("#main").innerHTML = `<p class="muted">Cargando…</p>`;
+  VIEWS[t]().catch(e => { if (e.message !== "login") $("#main").innerHTML = `<div class="card err">${esc(e.message)}</div>`; });
+}
+
+// ------------------------------------------------------------------ views
+const VIEWS = {
+  async overview() {
+    const j = await api("overview");
+    const tile = (n, l) => `<div class="tile"><div class="n">${n}</div><div class="l">${l}</div></div>`;
+    $("#main").innerHTML = `<div class="card"><h2>${esc(j.title)}</h2>
+      ${j.notice ? `<p><span class="pill">Aviso activo</span> ${esc(j.notice)}</p>` : ""}
+      <div class="tiles">${tile(j.users, "usuarios")}${tile(j.today, "activos hoy")}${tile(j.banned, "bloqueados")}
+      ${tile(j.apps, "programas")}${tile(j.downloads, "descargas")}${tile(j.reviews, "reseñas")}${tile(j.news, "noticias")}</div></div>
+      <div class="card"><h3>Últimas descargas</h3>${j.log.length ? `<table><tr><th>Cuándo</th><th>Archivo</th><th>Consola</th></tr>
+      ${j.log.map(l => `<tr><td>${when(l.t)}</td><td>${esc(l.file)}</td><td>${esc(l.ip)}</td></tr>`).join("")}</table>` : `<p class="muted">Todavía no hay descargas.</p>`}</div>`;
+  },
+
+  async users() {
+    const j = await api("users");
+    $("#main").innerHTML = `<div class="card"><h2>Usuarios (${j.users.length})</h2>
+      <p class="muted">Cada consola que abre la tienda. Bloquear impide usar la tienda y escribir reseñas.</p>
+      ${j.users.length ? `<table><tr><th>Usuario</th><th>Consola</th><th>Visitas</th><th>Última vez</th><th>Estado</th><th></th></tr>
+      ${j.users.map(u => `<tr><td><b>${esc(u.name || u.user || "Sin nombre")}</b><br><span class="muted">${esc(u.user || "")}${u.pid ? " · PID " + esc(u.pid) : ""}</span></td>
+        <td>${esc(u.ip)}<br><span class="muted">${esc(u.lang || "")} · v${esc(u.ver || "?")}</span></td><td>${u.visits || 0}<br><span class="muted">${u.reviews} reseñas</span></td>
+        <td>${when(u.last)}<br><span class="muted">desde ${when(u.first)}</span></td>
+        <td>${u.banned ? `<span class="pill bad">Bloqueado${u.ban_ip ? " (IP)" : ""}</span>${u.ban_reason ? `<br><span class="muted">${esc(u.ban_reason)}</span>` : ""}` : `<span class="pill ok">Activo</span>`}</td>
+        <td class="flex">${u.banned ? `<button data-unban="${esc(u.key)}">Desbloquear</button>` : `<button class="bad" data-ban="${esc(u.key)}">Bloquear</button>`}
+          <button data-del="${esc(u.key)}">Olvidar</button></td></tr>`).join("")}</table>` : `<p class="muted">Nadie ha abierto la tienda todavía.</p>`}</div>`;
+    document.querySelectorAll("[data-ban]").forEach(b => b.onclick = () => {
+      const reason = prompt("Motivo (lo verá el usuario, opcional):", "");
+      if (reason === null) return;
+      const ip = confirm("¿Bloquear también todas las cuentas de esa consola (su IP)?");
+      act(async () => { await api("ban", { key: b.dataset.ban, banned: true, ban_ip: ip, reason }); go("users"); }, "Usuario bloqueado");
+    });
+    document.querySelectorAll("[data-unban]").forEach(b => b.onclick = () => act(async () => { await api("ban", { key: b.dataset.unban, banned: false }); go("users"); }, "Usuario desbloqueado"));
+    document.querySelectorAll("[data-del]").forEach(b => b.onclick = () => confirm("¿Quitar este usuario de la lista? Volverá a aparecer si abre la tienda.") &&
+      act(async () => { await api("user_del", { key: b.dataset.del }); go("users"); }));
+  },
+
+  async items() {
+    const j = await api("items");
+    $("#main").innerHTML = `<div class="card"><div class="flex"><h2 style="margin:0;flex:1">Programas de la tienda (${j.items.length})</h2><button class="pri" id="add">Añadir programa</button></div>
+      <p class="muted">Solo homebrew propio o con licencia que permita redistribuirlo. Los programas de Homebrew App Store se añaden solos.</p>
+      <div class="apps">${j.items.map(it => `<div class="app" data-id="${esc(it.id)}">${it.icon ? `<img src="${esc(it.icon)}" alt="">` : `<div class="ph"></div>`}
+        <div><b>${esc(it.name)}</b><br><span class="muted">${esc(it.publisher || "")}</span><br>
+        <span class="pill">${it.price ? esc(it.price) : "Gratis"}</span> <span class="pill">${esc((it.download || {}).dest || "sin archivo")}</span>
+        <span class="muted">${j.stats[(it.download || {}).file] || 0} descargas</span></div></div>`).join("") || `<p class="muted">Aún no hay programas propios.</p>`}</div></div>`;
+    $("#add").onclick = () => editItem(null, j);
+    document.querySelectorAll(".app").forEach(a => a.onclick = () => editItem(j.items.find(i => i.id === a.dataset.id), j));
+  },
+
+  async news() {
+    const j = await api("news");
+    $("#main").innerHTML = `<div class="card"><h2>Publicar noticia</h2><form id="nf">
+      <div class="row"><div><label>Título</label><input id="nt" maxlength="120"></div><div><label>Fecha (vacío = hoy)</label><input id="nd" placeholder="dd/mm/aaaa"></div></div>
+      <label>Texto</label><textarea id="nb" maxlength="4000"></textarea><input type="hidden" id="ni" value="-1">
+      <p class="flex"><button class="pri">Publicar</button><button type="button" id="ncancel" style="display:none">Cancelar edición</button></p></form></div>
+      <div class="card"><h3>Noticias publicadas</h3>${j.news.length ? `<table>${j.news.map((n, i) => `<tr><td style="width:110px">${esc(n.date)}</td>
+        <td><b>${esc(n.title)}</b><br><span class="muted">${esc(n.body).slice(0, 240)}</span>${n.i18n ? ` <span class="pill">traducida</span>` : ""}</td>
+        <td class="flex"><button data-edit="${i}">Editar</button><button class="bad" data-del="${i}">Borrar</button></td></tr>`).join("")}</table>` : `<p class="muted">No hay noticias.</p>`}</div>`;
+    $("#nf").onsubmit = ev => { ev.preventDefault(); act(async () => {
+      await api("news_save", { index: +$("#ni").value, title: $("#nt").value, date: $("#nd").value, body: $("#nb").value }); go("news"); }, "Noticia publicada"); };
+    $("#ncancel").onclick = () => go("news");
+    document.querySelectorAll("[data-edit]").forEach(b => b.onclick = () => { const n = j.news[+b.dataset.edit];
+      $("#nt").value = n.title; $("#nd").value = n.date; $("#nb").value = n.body; $("#ni").value = b.dataset.edit; $("#ncancel").style.display = ""; scrollTo(0, 0); });
+    document.querySelectorAll("[data-del]").forEach(b => b.onclick = () => confirm("¿Borrar esta noticia?") &&
+      act(async () => { await api("news_del", { index: +b.dataset.del }); go("news"); }, "Noticia borrada"));
+  },
+
+  async reviews() {
+    const j = await api("reviews");
+    $("#main").innerHTML = `<div class="card"><h2>Reseñas (${j.reviews.length})</h2>${j.reviews.length ? `<table>
+      <tr><th>Programa</th><th>Usuario</th><th>Valoración</th><th>Texto</th><th></th></tr>
+      ${j.reviews.map((r, i) => `<tr><td>${esc(r.item_name)}</td><td>${esc(r.name)}<br><span class="muted">${when(r.time)}</span></td>
+        <td>${"★".repeat(r.stars)}${"☆".repeat(5 - r.stars)}</td><td>${esc(r.text)}</td><td><button class="bad" data-i="${i}">Borrar</button></td></tr>`).join("")}</table>`
+      : `<p class="muted">No hay reseñas.</p>`}</div>`;
+    document.querySelectorAll("[data-i]").forEach(b => b.onclick = () => { const r = j.reviews[+b.dataset.i];
+      confirm("¿Borrar la reseña de " + r.name + "?") && act(async () => { await api("review_del", { item: r.item, key: r.key }); go("reviews"); }, "Reseña borrada"); });
+  },
+
+  async store() {
+    const j = await api("overview");
+    $("#main").innerHTML = `<div class="card"><h2>Tienda</h2><form id="sf">
+      <label>Nombre de la tienda</label><input id="st" maxlength="40" value="${esc(j.title)}">
+      <label>Aviso al abrir la tienda (vacío = sin aviso). Por ejemplo, mantenimiento o una novedad.</label>
+      <textarea id="sn" maxlength="500">${esc(j.notice)}</textarea><p><button class="pri">Guardar</button></p></form></div>
+      <div class="card"><h2>Contraseña del administrador</h2><form id="pf"><div class="row">
+      <div><label>Actual</label><input type="password" id="po" autocomplete="current-password"></div>
+      <div><label>Nueva (mínimo 8)</label><input type="password" id="pn" autocomplete="new-password"></div></div>
+      <p><button>Cambiar contraseña</button></p></form></div>`;
+    $("#sf").onsubmit = ev => { ev.preventDefault(); act(() => api("store", { title: $("#st").value, notice: $("#sn").value }), "Guardado"); };
+    $("#pf").onsubmit = ev => { ev.preventDefault(); act(async () => { const r = await api("password", { old: $("#po").value, new: $("#pn").value });
+      TOKEN = r.token; sessionStorage.setItem("eshopu-admin", TOKEN); $("#po").value = $("#pn").value = ""; }, "Contraseña cambiada"); };
+  },
+};
+
+// ------------------------------------------------------------------ app editor
+function editItem(it, all) {
+  const isNew = !it; it = it || { download: {} };
+  const d = it.download || {};
+  const feat = (all.featured || []).includes(it.id);
+  const cats = all.categories || [];
+  $("#main").innerHTML = `<div class="card"><h2>${isNew ? "Añadir programa" : "Editar " + esc(it.name)}</h2><form id="ef">
+    <div class="row"><div><label>ID (minúsculas y guiones, no se puede cambiar)</label><input id="e-id" value="${esc(it.id || "")}" ${isNew ? "" : "disabled"} placeholder="mi-app"></div>
+      <div><label>Nombre</label><input id="e-name" value="${esc(it.name || "")}" maxlength="80"></div></div>
+    <div class="row3"><div><label>Autor</label><input id="e-pub" value="${esc(it.publisher || "")}"></div>
+      <div><label>Precio (vacío = gratis; saldo simulado)</label><input id="e-price" value="${esc(it.price || "")}" placeholder="2.99"></div>
+      <div><label>Género</label><input id="e-genre" value="${esc(it.genre || "")}"></div></div>
+    <div class="row3"><div><label>Categoría</label>${cats.length ? `<select id="e-cat"><option value="">-</option>${cats.map(c => `<option value="${esc(c.id)}" ${c.id === it.category ? "selected" : ""}>${esc(c.name || c.id)}</option>`).join("")}</select>`
+      : `<input id="e-cat" value="${esc(it.category || "")}">`}</div>
+      <div><label>Color (#rrggbb)</label><input id="e-color" value="${esc(it.color || "#3a7bd5")}"></div>
+      <div><label>Destacado en el inicio</label><select id="e-feat"><option value="0">No</option><option value="1" ${feat ? "selected" : ""}>Sí</option></select></div></div>
+    <label>Descripción</label><textarea id="e-desc">${esc(it.description || "")}</textarea>
+    <h3 style="margin-top:18px">Archivo del programa</h3>
+    <p class="muted">${d.file ? `Actual: <b>${esc(d.file)}</b> (${esc(d.dest)}, ${(d.size / 1048576).toFixed(1)} MB)` : "Sin archivo todavía."} .wuhb/.rpx van a sd:/wiiu/apps, .wps a los plugins de Aroma.</p>
+    <div class="row"><div><label>Subir archivo</label><input type="file" id="e-file" accept=".wuhb,.rpx,.wps"></div>
+      <div><label>Versión</label><input id="e-ver" value="${esc(d.ver || it.version || "1.0")}"></div></div>
+    <progress id="e-prog" value="0" max="1" hidden></progress>
+    <h3 style="margin-top:18px">Imágenes</h3>
+    <div class="row"><div><label>Icono (cuadrado)</label><input type="file" id="e-icon" accept="image/*">${it.icon ? `<div class="shots"><img src="${esc(it.icon)}"></div>` : ""}</div>
+      <div><label>Banner</label><input type="file" id="e-banner" accept="image/*">${it.banner ? `<div class="shots"><img src="${esc(it.banner)}"></div>` : ""}</div></div>
+    <label>Capturas (puedes elegir varias; sustituyen a las actuales)</label><input type="file" id="e-shots" accept="image/*" multiple>
+    <div class="shots">${(it.screens || []).map(s => `<img src="${esc(s)}">`).join("")}</div>
+    <p class="flex" style="margin-top:18px"><button class="pri">Guardar</button><button type="button" id="e-back">Volver</button>
+      ${isNew ? "" : `<span style="flex:1"></span><button type="button" class="bad" id="e-del">Quitar de la tienda</button>`}</p>
+    <div class="err" id="e-err"></div></form></div>`;
+  $("#e-back").onclick = () => go("items");
+  if (!isNew) $("#e-del").onclick = () => confirm("¿Quitar " + it.name + " de la tienda? El archivo queda en shop/files.") &&
+    act(async () => { await api("item_del", { id: it.id }); go("items"); }, "Programa quitado");
+  $("#ef").onsubmit = async ev => {
+    ev.preventDefault();
+    const id = isNew ? $("#e-id").value.trim() : it.id, err = $("#e-err"), prog = $("#e-prog");
+    err.textContent = "";
+    if (!/^[a-z0-9][a-z0-9-]{0,39}$/.test(id)) { err.textContent = "ID: minúsculas, números y guiones."; return; }
+    try {
+      const q = { id, new: isNew, name: $("#e-name").value, publisher: $("#e-pub").value, price: $("#e-price").value, genre: $("#e-genre").value,
+        category: $("#e-cat").value, color: $("#e-color").value, description: $("#e-desc").value, featured: $("#e-feat").value === "1" };
+      const f = $("#e-file").files[0];
+      if (f) { prog.hidden = false; prog.removeAttribute("value"); const u = await upload(id, "file", f); q.download = { file: u.file, sha256: u.sha256, ver: $("#e-ver").value }; }
+      else if (d.file) q.download = { file: d.file, sha256: d.sha256, ver: $("#e-ver").value };
+      if ($("#e-icon").files[0]) q.icon = (await upload(id, "icon", $("#e-icon").files[0])).url;
+      if ($("#e-banner").files[0]) q.banner = (await upload(id, "banner", $("#e-banner").files[0])).url;
+      if ($("#e-shots").files.length) { q.screens = []; for (const s of $("#e-shots").files) q.screens.push((await upload(id, "shot", s)).url); }
+      await api("item_save", q);
+      toast("Guardado"); go("items");
+    } catch (e) { prog.hidden = true; if (e.message !== "login") err.textContent = e.message; }
+  };
+}
+
+start();
+</script>
+</body>
+</html>

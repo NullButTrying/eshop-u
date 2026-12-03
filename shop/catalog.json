@@ -1,0 +1,44 @@
+{
+  "title": "eShop-U",
+  "balance": "$0.00",
+  "featured": [],
+  "sections": [],
+  "items": [],
+  "news": [
+    {
+      "date": "01/12/2026",
+      "title": "¡Bienvenido a eShop-U!",
+      "body": "La eShop de tu Wii U vuelve a abrir con tu propio contenido.",
+      "i18n": {
+        "en": {
+          "title": "Welcome to eShop-U!",
+          "body": "Your Wii U's eShop is open again, with your own content."
+        },
+        "fr": {
+          "title": "Bienvenue sur eShop-U !",
+          "body": "L'eShop de votre Wii U rouvre avec votre propre contenu."
+        },
+        "de": {
+          "title": "Willkommen bei eShop-U!",
+          "body": "Der eShop deiner Wii U ist wieder geöffnet – mit deinen eigenen Inhalten."
+        },
+        "it": {
+          "title": "Benvenuto in eShop-U!",
+          "body": "L'eShop della tua Wii U riapre con i tuoi contenuti."
+        },
+        "pt": {
+          "title": "Bem-vindo à eShop-U!",
+          "body": "A eShop do seu Wii U está aberta de novo, com o seu próprio conteúdo."
+        },
+        "nl": {
+          "title": "Welkom bij eShop-U!",
+          "body": "De eShop van je Wii U is weer open, met je eigen inhoud."
+        },
+        "ja": {
+          "title": "eShop-Uへようこそ！",
+          "body": "あなたのWii UのeShopが、自分だけのコンテンツで再びオープンしました。"
+        }
+      }
+    }
+  ]
+}

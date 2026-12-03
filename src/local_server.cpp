@@ -1,0 +1,1552 @@
+#include "local_server.h"
+#include "config.h"
+#include "sdfs.h"
+#include "sha256.h"
+#include "md5.h"
+#include "zipinst.h"
+
+#include <coreinit/cache.h>
+#include <coreinit/debug.h>
+#include <coreinit/event.h>
+#include <coreinit/mutex.h>
+#include <coreinit/mcp.h>
+#include <coreinit/thread.h>
+#include <coreinit/time.h>
+#include <nn/act.h>
+#include <nsysnet/_netdb.h>
+#include <nsysnet/_socket.h>
+
+#include <cstdio>
+#include <mocha/mocha.h>
+#include <sys/stat.h>
+#include <notifications/notifications.h>
+#include <dirent.h>
+#include <cstdarg>
+#include <cstdlib>
+#include <cstring>
+#include <strings.h>
+
+volatile int g_srv_state = 0;
+static int s_listen = -1;     // proxy listening socket (127.0.0.1:80), opened before the server thread
+static volatile bool s_stopping = false; // set by local_server_stop (exit hooks)
+static bool s_proxy = false;
+static char s_user[nn::act::AccountIdSize + 1] = "";
+
+// ---------------------------------------------------------------------------
+// Threads (static memory: the plugin's memory is visible from the eShop process)
+// ---------------------------------------------------------------------------
+static OSThread s_srvThread __attribute__((aligned(16)));
+static uint8_t s_srvStack[0x8000] __attribute__((aligned(16)));
+static OSThread s_dlThread __attribute__((aligned(16)));
+static uint8_t s_dlStack[0x8000] __attribute__((aligned(16)));
+
+static SdSession s_srvSd; // used only by the server thread
+static SdSession s_dlSd;  // used only by the download thread
+
+static bool start_thread(OSThread *t, uint8_t *stack, uint32_t size, OSThreadEntryPointFn fn, const char *name) {
+    memset(t, 0, sizeof(*t));
+    if (!OSCreateThread(t, fn, 0, nullptr, stack + size, size, 12,
+                        (OSThreadAttributes) (OS_THREAD_ATTRIB_AFFINITY_ANY | OS_THREAD_ATTRIB_DETACHED))) {
+        return false;
+    }
+    OSSetThreadName(t, name);
+    OSResumeThread(t);
+    return true;
+}
+
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+static bool send_all(int s, const void *data, int len) {
+    const char *p = (const char *) data;
+    while (len > 0) {
+        int n = RPLWRAP(send)(s, p, len, 0);
+        if (n <= 0) return false;
+        p += n;
+        len -= n;
+    }
+    return true;
+}
+
+static void reply(int c, int code, const char *type, const void *body, int len) {
+    char h[320];
+    int n = snprintf(h, sizeof(h),
+                     "HTTP/1.0 %d %s\r\nContent-Type: %s\r\nContent-Length: %d\r\n"
+                     "Access-Control-Allow-Origin: *\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
+                     code, code == 200 ? "OK" : "Error", type, len);
+    send_all(c, h, n);
+    if (len > 0) send_all(c, body, len);
+}
+
+static void reply_json(int c, const char *json) { reply(c, 200, "application/json", json, (int) strlen(json)); }
+
+static int hexv(char ch) {
+    if (ch >= '0' && ch <= '9') return ch - '0';
+    if (ch >= 'a' && ch <= 'f') return ch - 'a' + 10;
+    if (ch >= 'A' && ch <= 'F') return ch - 'A' + 10;
+    return -1;
+}
+
+// Value of ?key= in the query string, URL-decoded. Returns false if missing or too long.
+static bool qparam(const char *query, const char *key, char *out, int outSize) {
+    size_t kl = strlen(key);
+    const char *p = query;
+    while (p && *p) {
+        if (strncmp(p, key, kl) == 0 && p[kl] == '=') {
+            p += kl + 1;
+            int n = 0;
+            while (*p && *p != '&') {
+                char ch = *p++;
+                if (ch == '+') ch = ' ';
+                else if (ch == '%' && hexv(p[0]) >= 0 && hexv(p[1]) >= 0) {
+                    ch = (char) (hexv(p[0]) * 16 + hexv(p[1]));
+                    p += 2;
+                }
+                if (n >= outSize - 1) return false;
+                out[n++] = ch;
+            }
+            out[n] = '\0';
+            return true;
+        }
+        p = strchr(p, '&');
+        if (p) p++;
+    }
+    return false;
+}
+
+// Only plain names: letters, digits, . _ - (no paths).
+static bool safe_name(const char *s, int maxLen) {
+    int n = 0;
+    for (; s[n]; n++) {
+        char c = s[n];
+        bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-';
+        if (!ok || n >= maxLen) return false;
+    }
+    return n > 0 && s[0] != '.';
+}
+
+static bool ends_with(const char *s, const char *suf) {
+    size_t a = strlen(s), b = strlen(suf);
+    return a >= b && strcmp(s + a - b, suf) == 0;
+}
+
+// dest + file -> path relative to the SD root. Only Aroma plugins (.wps) and apps (.wuhb / .rpx).
+static char s_dlWupDir[40]; // dest "wup": sd:/install/<this>/
+
+static bool dest_path(const char *dest, const char *file, char *dirOut, int dirSize, char *pathOut, int pathSize) {
+    if (!safe_name(file, 64)) return false;
+    if (strcmp(dest, "wup") == 0) {
+        if (!safe_name(s_dlWupDir, 32)) return false;
+        if (!(ends_with(file, ".tmd") || ends_with(file, ".tik") || ends_with(file, ".cert") || ends_with(file, ".app") ||
+              ends_with(file, ".h3")))
+            return false;
+        snprintf(dirOut, dirSize, "install/%s", s_dlWupDir);
+        snprintf(pathOut, pathSize, "install/%s/%s", s_dlWupDir, file);
+        return true;
+    }
+    const char *dir = nullptr;
+    if (strcmp(dest, "plugins") == 0 && ends_with(file, ".wps")) dir = "wiiu/environments/aroma/plugins";
+    else if (strcmp(dest, "apps") == 0 && (ends_with(file, ".wuhb") || ends_with(file, ".rpx"))) dir = "wiiu/apps";
+    if (!dir) return false;
+    snprintf(dirOut, dirSize, "%s", dir);
+    snprintf(pathOut, pathSize, "%s/%s", dir, file);
+    return true;
+}
+
+// ---------------------------------------------------------------------------
+// Download (own thread, one at a time)
+// ---------------------------------------------------------------------------
+enum { DL_IDLE = 0, DL_CONNECT, DL_GET, DL_VERIFY, DL_DONE, DL_ERROR, DL_EXTRACT };
+// Homebrew App Store (https://hb-app.store): its Wii U CDN also answers plain HTTP.
+#define HBAS_HOST "wiiu.cdn.fortheusers.org"
+#define TMP_DIR_REL "wiiu/eshop-u/tmp"
+static volatile bool s_dlZip = false;
+static char s_dlPkg[72], s_dlVer[32], s_dlMd5[40];
+static volatile int s_dlState = DL_IDLE;
+static volatile uint32_t s_dlGot = 0, s_dlTotal = 0;
+static char s_dlErr[64];
+static char s_dlUrl[256], s_dlDest[16], s_dlFile[72], s_dlSha[72];
+static uint8_t s_chunk[0x10000] __attribute__((aligned(0x40)));
+
+static void dl_fail(const char *msg) {
+    snprintf(s_dlErr, sizeof(s_dlErr), "%s", msg);
+    s_dlState = DL_ERROR;
+}
+
+static int dl_main(int, const char **) {
+    // URL already checked: http://<host>[:port]/<path>
+    const char *hp = s_dlUrl + 7;
+    const char *slash = strchr(hp, '/');
+    char host[64], hostport[64];
+    int hl = slash ? (int) (slash - hp) : 0;
+    if (hl <= 0 || hl >= (int) sizeof(host)) { dl_fail("url"); return 0; }
+    memcpy(host, hp, hl);
+    host[hl] = '\0';
+    memcpy(hostport, host, hl + 1);
+    int port = 80;
+    char *colon = strchr(host, ':');
+    if (colon) { *colon = '\0'; port = atoi(colon + 1); }
+
+    struct sockaddr_in a;
+    memset(&a, 0, sizeof(a));
+    a.sin_family = AF_INET;
+    a.sin_port   = htons(port);
+    if (RPLWRAP(inet_pton)(AF_INET, host, &a.sin_addr) != 1) {
+        struct hostent *he = RPLWRAP(gethostbyname)(host);
+        if (!he || !he->h_addr_list || !he->h_addr_list[0]) { dl_fail("dns"); return 0; }
+        memcpy(&a.sin_addr, he->h_addr_list[0], 4);
+    }
+    int s = RPLWRAP(socket)(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    if (s < 0) { dl_fail("socket"); return 0; }
+    if (RPLWRAP(connect)(s, (struct sockaddr *) &a, sizeof(a)) < 0) { RPLWRAP(socketclose)(s); dl_fail("connect"); return 0; }
+
+    char req[400];
+    int rl = snprintf(req, sizeof(req), "GET %s HTTP/1.0\r\nHost: %s\r\nUser-Agent: eShop-U/12 (Wii U)\r\nConnection: close\r\n\r\n",
+                      slash, hostport);
+    if (!send_all(s, req, rl)) { RPLWRAP(socketclose)(s); dl_fail("send"); return 0; }
+
+    // Headers
+    s_dlState = DL_GET;
+    int have = 0, body = -1;
+    while (have < (int) sizeof(s_chunk) - 1) {
+        int n = RPLWRAP(recv)(s, s_chunk + have, sizeof(s_chunk) - 1 - have, 0);
+        if (n <= 0) break;
+        have += n;
+        s_chunk[have] = 0;
+        char *e = strstr((char *) s_chunk, "\r\n\r\n");
+        if (e) { body = (int) (e - (char *) s_chunk) + 4; break; }
+    }
+    if (body < 0) { RPLWRAP(socketclose)(s); dl_fail("http"); return 0; }
+    int status = 0;
+    sscanf((char *) s_chunk, "HTTP/%*d.%*d %d", &status);
+    if (status != 200) {
+        RPLWRAP(socketclose)(s);
+        snprintf(s_dlErr, sizeof(s_dlErr), "http %d", status);
+        s_dlState = DL_ERROR;
+        return 0;
+    }
+    const char *cl = strstr((char *) s_chunk, "Content-Length:");
+    if (!cl) cl = strstr((char *) s_chunk, "content-length:");
+    if (cl) s_dlTotal = (uint32_t) strtoul(cl + 15, nullptr, 10);
+
+    char dir[64], rel[160], part[180];
+    if (s_dlZip) {
+        snprintf(dir, sizeof(dir), "%s", TMP_DIR_REL);
+        snprintf(rel, sizeof(rel), "%s/%s.zip", TMP_DIR_REL, s_dlPkg);
+    } else if (!dest_path(s_dlDest, s_dlFile, dir, sizeof(dir), rel, sizeof(rel))) { RPLWRAP(socketclose)(s); dl_fail("dest"); return 0; }
+    snprintf(part, sizeof(part), "%s.part", rel);
+    if (!sd_begin(s_dlSd)) { RPLWRAP(socketclose)(s); dl_fail("sd"); return 0; }
+    sd_mkdirs(s_dlSd, dir);
+    FSFileHandle fh;
+    if (!sd_open_write(s_dlSd, part, &fh)) { sd_end(s_dlSd); RPLWRAP(socketclose)(s); dl_fail("sd-open"); return 0; }
+
+    Sha256 sha;
+    sha256_init(sha);
+    Md5 md5;
+    md5_init(md5);
+    // Body bytes already received go to the front of the buffer.
+    int fill = have - body;
+    memmove(s_chunk, s_chunk + body, fill);
+    bool ok = true;
+    for (;;) {
+        int n = 0;
+        if (fill < (int) sizeof(s_chunk)) {
+            n = RPLWRAP(recv)(s, s_chunk + fill, sizeof(s_chunk) - fill, 0);
+            if (n > 0) fill += n;
+        }
+        if (fill == (int) sizeof(s_chunk) || (n <= 0 && fill > 0)) {
+            if (s_dlZip) md5_update(md5, s_chunk, fill);
+            else sha256_update(sha, s_chunk, fill);
+            if (!sd_write_chunk(s_dlSd, fh, s_chunk, fill)) { ok = false; break; }
+            s_dlGot = s_dlGot + fill;
+            fill    = 0;
+        }
+        if (n <= 0) break;
+    }
+    RPLWRAP(socketclose)(s);
+    sd_close(s_dlSd, fh);
+
+    s_dlState = DL_VERIFY;
+    char hex[65], mhex[33];
+    sha256_hex(sha, hex);
+    md5_hex(md5, mhex);
+    if (ok && s_dlTotal && s_dlGot != s_dlTotal) ok = false;
+    if (ok && ((!s_dlZip && s_dlSha[0] && strcmp(hex, s_dlSha) != 0) || (s_dlZip && s_dlMd5[0] && strcmp(mhex, s_dlMd5) != 0))) {
+        sd_remove(s_dlSd, part);
+        sd_end(s_dlSd);
+        dl_fail("sha");
+        return 0;
+    }
+    if (!ok || !sd_rename(s_dlSd, part, rel)) {
+        sd_remove(s_dlSd, part);
+        sd_end(s_dlSd);
+        dl_fail(ok ? "rename" : "write");
+        return 0;
+    }
+    if (s_dlZip) {
+        s_dlState = DL_EXTRACT;
+        char err[32] = "";
+        bool inst = zip_install(s_dlSd, rel, s_dlPkg, s_dlVer, err, sizeof(err), &s_dlGot, &s_dlTotal);
+        sd_remove(s_dlSd, rel);
+        sd_end(s_dlSd);
+        if (!inst) { dl_fail(err); return 0; }
+        s_dlState = DL_DONE;
+        return 0;
+    }
+    sd_end(s_dlSd);
+    s_dlState = DL_DONE;
+    return 0;
+}
+
+static void handle_dl(int c, const char *q) {
+    if (s_dlState == DL_CONNECT || s_dlState == DL_GET || s_dlState == DL_VERIFY || s_dlState == DL_EXTRACT) {
+        reply_json(c, "{\"ok\":0,\"err\":\"busy\"}");
+        return;
+    }
+    char pkg[72];
+    if (qparam(q, "pkg", pkg, sizeof(pkg))) {
+        if (!safe_name(pkg, 64)) { reply_json(c, "{\"ok\":0,\"err\":\"params\"}"); return; }
+        char tmp[40] = "";
+        s_dlZip = true;
+        snprintf(s_dlPkg, sizeof(s_dlPkg), "%s", pkg);
+        snprintf(s_dlFile, sizeof(s_dlFile), "%s", pkg);
+        snprintf(s_dlUrl, sizeof(s_dlUrl), "http://" HBAS_HOST "/zips/%s.zip", pkg);
+        s_dlVer[0] = '\0';
+        qparam(q, "ver", s_dlVer, sizeof(s_dlVer));
+        s_dlMd5[0] = '\0';
+        if (qparam(q, "md5", tmp, sizeof(tmp))) snprintf(s_dlMd5, sizeof(s_dlMd5), "%s", tmp);
+        for (char *m = s_dlMd5; *m; m++) if (*m >= 'A' && *m <= 'F') *m = (char) (*m - 'A' + 'a');
+        s_dlErr[0] = '\0';
+        s_dlGot    = 0;
+        s_dlTotal  = 0;
+        s_dlState  = DL_CONNECT;
+        if (!start_thread(&s_dlThread, s_dlStack, sizeof(s_dlStack), dl_main, "eShop-U download")) {
+            dl_fail("thread");
+            reply_json(c, "{\"ok\":0,\"err\":\"thread\"}");
+            return;
+        }
+        reply_json(c, "{\"ok\":1}");
+        return;
+    }
+    s_dlZip = false;
+    char url[256], dest[16], file[72], sha[72] = "", tmpDir[64], tmpRel[160];
+    s_dlWupDir[0] = '\0';
+    qparam(q, "dir", s_dlWupDir, sizeof(s_dlWupDir));
+    if (!qparam(q, "url", url, sizeof(url)) || !qparam(q, "dest", dest, sizeof(dest)) || !qparam(q, "file", file, sizeof(file)) ||
+        !dest_path(dest, file, tmpDir, sizeof(tmpDir), tmpRel, sizeof(tmpRel))) {
+        reply_json(c, "{\"ok\":0,\"err\":\"params\"}");
+        return;
+    }
+    qparam(q, "sha", sha, sizeof(sha));
+    // Only files from the store this plugin points to (server= / port= in eshop-u.ini).
+    char prefix[96];
+    if (g_cfg.port == 80) snprintf(prefix, sizeof(prefix), "http://%s/", g_cfg.host);
+    else snprintf(prefix, sizeof(prefix), "http://%s:%d/", g_cfg.host, g_cfg.port);
+    if (url[0] == '/') { // relative to the store (page served through the proxy)
+        char rel[256];
+        snprintf(rel, sizeof(rel), "%s", url + 1);
+        snprintf(url, sizeof(url), "%s%s", prefix, rel);
+    }
+    if (strncmp(url, prefix, strlen(prefix)) != 0 || strstr(url, "..")) {
+        reply_json(c, "{\"ok\":0,\"err\":\"host\"}");
+        return;
+    }
+    snprintf(s_dlUrl, sizeof(s_dlUrl), "%s", url);
+    snprintf(s_dlDest, sizeof(s_dlDest), "%s", dest);
+    snprintf(s_dlFile, sizeof(s_dlFile), "%s", file);
+    snprintf(s_dlSha, sizeof(s_dlSha), "%s", sha);
+    for (char *p = s_dlSha; *p; p++) if (*p >= 'A' && *p <= 'F') *p = (char) (*p - 'A' + 'a');
+    s_dlErr[0] = '\0';
+    s_dlGot    = 0;
+    s_dlTotal  = (uint32_t) strtoul(qparam(q, "size", tmpRel, sizeof(tmpRel)) ? tmpRel : "0", nullptr, 10);
+    s_dlState  = DL_CONNECT;
+    if (!start_thread(&s_dlThread, s_dlStack, sizeof(s_dlStack), dl_main, "eShop-U download")) {
+        dl_fail("thread");
+        reply_json(c, "{\"ok\":0,\"err\":\"thread\"}");
+        return;
+    }
+    reply_json(c, "{\"ok\":1}");
+}
+
+static void handle_status(int c) {
+    static const char *names[] = {"idle", "connect", "download", "verify", "done", "error", "extract"};
+    char j[256];
+    snprintf(j, sizeof(j), "{\"state\":\"%s\",\"got\":%u,\"total\":%u,\"file\":\"%s\",\"err\":\"%s\"}",
+             names[s_dlState], (unsigned) s_dlGot, (unsigned) s_dlTotal, s_dlFile, s_dlErr);
+    reply_json(c, j);
+}
+
+// ---------------------------------------------------------------------------
+// SD helpers used by requests
+// ---------------------------------------------------------------------------
+static void handle_installed(int c, const char *q, bool remove) {
+    char dest[16], file[72], dir[64], rel[160], pkg[72];
+    if (qparam(q, "pkg", pkg, sizeof(pkg))) {
+        if (!safe_name(pkg, 64) || !sd_begin(s_srvSd)) { reply_json(c, "{\"ok\":0,\"err\":\"params\"}"); return; }
+        char ver[32] = "", j[128];
+        if (remove) {
+            bool r = zip_remove(s_srvSd, pkg);
+            sd_end(s_srvSd);
+            snprintf(j, sizeof(j), "{\"ok\":%d}", r ? 1 : 0);
+        } else {
+            bool there = zip_installed(s_srvSd, pkg, ver, sizeof(ver));
+            sd_end(s_srvSd);
+            for (char *v = ver; *v; v++) if (*v == '"' || *v == '\\' || (unsigned char) *v < 0x20) *v = '_';
+            snprintf(j, sizeof(j), "{\"ok\":1,\"exists\":%d,\"ver\":\"%s\"}", there ? 1 : 0, ver);
+        }
+        reply_json(c, j);
+        return;
+    }
+    if (!qparam(q, "dest", dest, sizeof(dest)) || !qparam(q, "file", file, sizeof(file)) ||
+        !dest_path(dest, file, dir, sizeof(dir), rel, sizeof(rel))) {
+        reply_json(c, "{\"ok\":0,\"err\":\"params\"}");
+        return;
+    }
+    if (!sd_begin(s_srvSd)) { reply_json(c, "{\"ok\":0,\"err\":\"sd\"}"); return; }
+    uint32_t size = 0;
+    bool there = sd_exists(s_srvSd, rel, &size);
+    bool removed = false;
+    if (remove && there) removed = sd_remove(s_srvSd, rel);
+    sd_end(s_srvSd);
+    char j[96];
+    if (remove) snprintf(j, sizeof(j), "{\"ok\":%d}", removed ? 1 : 0);
+    else snprintf(j, sizeof(j), "{\"ok\":1,\"exists\":%d,\"size\":%u}", there ? 1 : 0, (unsigned) size);
+    reply_json(c, j);
+}
+
+// Homebrew already on the SD (installed by any means), so the store can tell what is installed.
+static void handle_sdscan(int c) {
+    static char out[0x10000];
+    int used = snprintf(out, sizeof(out), "{\"ok\":1,\"files\":[");
+    int n = 0;
+    if (sd_begin(s_srvSd)) {
+        n = sd_scan_json(s_srvSd, "wiiu/apps", 1, false, out, &used, sizeof(out) - 8, n);
+        n = sd_scan_json(s_srvSd, "wiiu/environments/aroma/plugins", 0, false, out, &used, sizeof(out) - 8, n);
+        n = sd_scan_json(s_srvSd, "wiiu/environments/aroma/modules", 0, false, out, &used, sizeof(out) - 8, n);
+        // Homebrew App Store's own install records (one folder per package)
+        n = sd_scan_json(s_srvSd, "wiiu/apps/appstore/.get/packages", 0, true, out, &used, sizeof(out) - 8, n);
+        n = sd_scan_json(s_srvSd, INSTALLED_DIR_REL, 0, false, out, &used, sizeof(out) - 8, n);
+        sd_end(s_srvSd);
+    }
+    snprintf(out + used, sizeof(out) - used, "],\"n\":%d}", n);
+    reply_json(c, out);
+}
+
+// Delete one file of a homebrew package (for programs installed outside this store). Only under wiiu/,
+// never this plugin's own files. Empty parent folders are removed too.
+static bool rm_path_ok(const char *p) {
+    if (strncmp(p, "wiiu/", 5) != 0 || strstr(p, "..") || strstr(p, "//") || strstr(p, "eshop-u")) return false;
+    for (const char *c = p; *c; c++) {
+        unsigned char ch = (unsigned char) *c;
+        if (ch < 0x20 || ch == '\\' || ch == ':' || ch == '*' || ch == '?' || ch == '"' || ch == '<' || ch == '>' || ch == '|') return false;
+    }
+    return strlen(p) > 5 && p[strlen(p) - 1] != '/';
+}
+static void handle_rmfile(int c, const char *q) {
+    char rel[200];
+    if (!qparam(q, "path", rel, sizeof(rel)) || !rm_path_ok(rel)) { reply_json(c, "{\"ok\":0,\"err\":\"params\"}"); return; }
+    if (!sd_begin(s_srvSd)) { reply_json(c, "{\"ok\":0,\"err\":\"sd\"}"); return; }
+    bool there = sd_exists(s_srvSd, rel, nullptr);
+    bool ok = !there || sd_remove(s_srvSd, rel);
+    // remove parent folders while they are empty (stop at wiiu/apps and the Aroma folders)
+    for (int i = 0; ok && i < 3; i++) {
+        char *sl = strrchr(rel, '/');
+        if (!sl) break;
+        *sl = '\0';
+        if (strcmp(rel, "wiiu/apps") == 0 || strncmp(rel, "wiiu/environments", 17) == 0 || strchr(rel, '/') == strrchr(rel, '/')) break;
+        if (!sd_remove(s_srvSd, rel)) break;
+    }
+    sd_end(s_srvSd);
+    reply_json(c, ok ? "{\"ok\":1}" : "{\"ok\":0,\"err\":\"sd\"}");
+}
+
+static void handle_bgm(int c, const char *q) {
+    char id[40];
+    if (!qparam(q, "id", id, sizeof(id)) || !bgm_value_ok(id)) { reply_json(c, "{\"ok\":0,\"err\":\"id\"}"); return; }
+    static char ini[0x1000], out[0x1100];
+    bool ok = false;
+    if (sd_begin(s_srvSd)) {
+        int n = sd_read_small(s_srvSd, INI_REL, ini, sizeof(ini));
+        if (n < 0) ini[0] = '\0';
+        int m = ini_set(ini, "bgm", id, out, sizeof(out));
+        ok = m > 0 && sd_write_small(s_srvSd, INI_REL, out, m);
+        sd_end(s_srvSd);
+    }
+    if (ok) snprintf(g_cfg.bgm, sizeof(g_cfg.bgm), "%s", id);
+    reply_json(c, ok ? "{\"ok\":1}" : "{\"ok\":0,\"err\":\"sd\"}");
+}
+
+static void handle_ping(int c) {
+    static char music[700], j[1024];
+    int count = 0;
+    music[0] = '\0';
+    bool sd = sd_begin(s_srvSd);
+    if (sd) {
+        count = sd_list_json(s_srvSd, MUSIC_DIR_REL, "bfstm", music, sizeof(music));
+        sd_end(s_srvSd);
+    }
+    snprintf(j, sizeof(j),
+             "{\"v\":\"1.0.2\",\"server\":\"%s\",\"port\":%d,\"user\":\"%s\",\"proxy\":%d,\"sd\":%d,\"mount\":%d,\"mocha\":%d,\"bgm\":\"%s\",\"season\":\"%s\",\"music\":[%s],\"nmusic\":%d,\"dl\":%d}",
+             g_cfg.host, g_cfg.port, s_user, s_proxy ? 1 : 0, sd ? 1 : 0, g_sd_mount_status, g_sd_mocha_status, g_cfg.bgm, season_now(), music, count, s_dlState);
+    reply_json(c, j);
+}
+
+// Images: the console keeps the Mii portrait and each game's icon as uncompressed TGA.
+// They are sent as 32-bit BMP, which the browser shows with transparency.
+static uint8_t s_img[0x12000] __attribute__((aligned(0x40)));
+
+static void send_tga_as_bmp(int c, const uint8_t *t, size_t size);
+
+// The Mii is copied in the Wii U Menu (plugin context), never inside the eShop:
+// calling nn::act from the eShop process crashed the console.
+static uint8_t s_miiTga[0x12000] __attribute__((aligned(0x40)));
+static volatile uint32_t s_miiLen = 0;
+
+int local_server_cache_mii() {
+    size_t size = 0;
+    if (!nn::act::Initialize().IsSuccess()) return -1;
+    bool got = nn::act::GetMiiImageEx(&size, s_miiTga, sizeof(s_miiTga), 0, nn::act::GetSlotNo()).IsSuccess();
+    char id[nn::act::AccountIdSize] = "";
+    if (nn::act::GetAccountId(id).IsSuccess()) {
+        int k = 0;
+        for (int i = 0; id[i] && i < (int) nn::act::AccountIdSize && k < (int) sizeof(s_user) - 1; i++)
+            if ((id[i] >= '0' && id[i] <= '9') || (id[i] >= 'a' && id[i] <= 'z') || (id[i] >= 'A' && id[i] <= 'Z') || id[i] == '-' || id[i] == '_' || id[i] == '.') s_user[k++] = id[i];
+        s_user[k] = 0;
+    }
+    nn::act::Finalize();
+    s_miiLen = got ? (uint32_t) size : 0;
+    return got ? (int) size : -2;
+}
+
+static void handle_mii(int c) {
+    if (s_miiLen == 0) { reply(c, 404, "text/plain", "no mii", 6); return; }
+    send_tga_as_bmp(c, s_miiTga, s_miiLen);
+}
+
+// ---------------------------------------------------------------------------
+// Installed games (MCP title list + each game's meta.xml / iconTex.tga)
+// ---------------------------------------------------------------------------
+// The eShop never touches system title APIs (ACP crashed the console from inside it).
+// In the Wii U Menu a background thread lists the games (MCP), reads each meta.xml and
+// iconTex.tga (FS + Mocha) and saves them on the SD card:
+//   wiiu/eshop-u/cache/titles.json   and   wiiu/eshop-u/cache/<titleid>.tga
+// Inside the eShop /titles and /icon only read those SD files.
+#define CACHE_DIR_REL "wiiu/eshop-u/cache"
+
+static void send_tga_as_bmp(int c, const uint8_t *t, size_t size);
+
+// Text of <tag ...>value</tag> in meta.xml, JSON-escaped, newlines as spaces.
+static bool meta_value(const char *xml, const char *tag, char *out, int outSize) {
+    char open[48], close[48];
+    snprintf(open, sizeof(open), "<%s", tag);
+    snprintf(close, sizeof(close), "</%s>", tag);
+    const char *a = strstr(xml, open);
+    if (!a) return false;
+    a = strchr(a, '>');
+    if (!a) return false;
+    a++;
+    const char *b = strstr(a, close);
+    if (!b || b == a) return false;
+    int n = 0;
+    for (const char *p = a; p < b && n < outSize - 7; p++) {
+        unsigned char ch = (unsigned char) *p;
+        if (ch == '\n' || ch == '\r' || ch == '\t') {
+            if (n && out[n - 1] != ' ') out[n++] = ' ';
+        } else if (ch == '"' || ch == '\\') {
+            out[n++] = '\\';
+            out[n++] = (char) ch;
+        } else if (ch >= 0x20) {
+            if (ch == '&' && strncmp(p, "&amp;", 5) == 0) { out[n++] = '&'; p += 4; }
+            else if (ch == '&' && strncmp(p, "&lt;", 4) == 0) { out[n++] = '<'; p += 3; }
+            else if (ch == '&' && strncmp(p, "&gt;", 4) == 0) { out[n++] = '>'; p += 3; }
+            else if (ch == '&' && strncmp(p, "&quot;", 6) == 0) { out[n++] = '\\'; out[n++] = '"'; p += 5; }
+            else if (ch == '&' && strncmp(p, "&apos;", 6) == 0) { out[n++] = '\''; p += 5; }
+            else out[n++] = (char) ch;
+        }
+    }
+    while (n && out[n - 1] == ' ') n--;
+    out[n] = '\0';
+    return n > 0;
+}
+
+
+static MCPTitleListType s_mcpList[300] __attribute__((aligned(0x40)));
+static MCPTitleListType s_extList[400] __attribute__((aligned(0x40))); // updates + DLC
+static uint32_t s_extCount = 0;
+static char s_sizes[0x3000];   // "id ver bytes" lines already measured (cache/sizes.txt)
+
+// Version of the update (0005000E) or presence of DLC (0005000C) for a game id, -1 = none.
+static int ext_version(unsigned long long gameId, uint32_t kind) {
+    unsigned long long want = ((unsigned long long) kind << 32) | (gameId & 0xFFFFFFFFull);
+    for (uint32_t i = 0; i < s_extCount; i++) if (s_extList[i].titleId == want) return s_extList[i].titleVersion;
+    return -1;
+}
+
+// Total size of the files under dir (devoptab path), at most 8 levels deep.
+static unsigned long long dir_size(char *path, int len, int cap, int depth) {
+    unsigned long long total = 0;
+    DIR *d = opendir(path);
+    if (!d) return 0;
+    struct dirent *e;
+    while ((e = readdir(d)) != nullptr) {
+        if (e->d_name[0] == '.' && (e->d_name[1] == 0 || (e->d_name[1] == '.' && e->d_name[2] == 0))) continue;
+        int n = snprintf(path + len, cap - len, "/%s", e->d_name);
+        if (n <= 0 || len + n >= cap) continue;
+        struct stat st;
+        bool isDir = e->d_type == DT_DIR;
+        bool haveSt = false;
+        if (e->d_type == DT_UNKNOWN && stat(path, &st) == 0) { haveSt = true; isDir = S_ISDIR(st.st_mode); }
+        if (isDir) {
+            if (depth < 8) total += dir_size(path, len + n, cap, depth + 1);
+        } else if (haveSt || stat(path, &st) == 0) {
+            total += (unsigned long long) st.st_size;
+        }
+        path[len] = '\0';
+    }
+    closedir(d);
+    path[len] = '\0';
+    return total;
+}
+static uint8_t s_meta[0x8000] __attribute__((aligned(0x40)));
+static uint8_t s_cacheBuf[0x12000] __attribute__((aligned(0x40)));
+static char s_cacheJson[0xC000];
+static OSThread s_cacheThread __attribute__((aligned(16)));
+static uint8_t s_cacheStack[0x6000] __attribute__((aligned(16)));
+static volatile bool s_cacheBusy = false;
+volatile int g_cache_result = 0; // games cached by the last run (<0: error)
+
+// Menu side uses wut's devoptab (works in plugin context) and Mocha mounts for the title drives.
+#define CACHE_FS "fs:/vol/external01/" CACHE_DIR_REL
+static char s_step[160];
+
+static void cache_step(const char *fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(s_step, sizeof(s_step), fmt, ap);
+    va_end(ap);
+    FILE *f = fopen(CACHE_FS "/estado.txt", "w");
+    if (f) { fputs(s_step, f); fputc('\n', f); fclose(f); }
+}
+
+static int read_file(const char *path, void *buf, int max) {
+    FILE *f = fopen(path, "rb");
+    if (!f) return -1;
+    int n = (int) fread(buf, 1, (size_t) max, f);
+    fclose(f);
+    return n;
+}
+
+static bool write_file(const char *path, const void *buf, int len) {
+    FILE *f = fopen(path, "wb");
+    if (!f) return false;
+    bool ok = (int) fwrite(buf, 1, (size_t) len, f) == len;
+    fclose(f);
+    return ok;
+}
+
+// "/vol/storage_usb01/usr/title/..." -> "eshopu_usb:/usr/title/..."
+static bool title_dir(const char *mcpPath, char *out, int outSize) {
+    static const struct { const char *vol, *mnt; } map[] = {
+            {"/vol/storage_usb01", "eshopu_usb:"}, {"/vol/storage_mlc01", "eshopu_mlc:"}, {"/vol/storage_usb02", "eshopu_usb2:"}};
+    for (auto &m : map) {
+        size_t n = strlen(m.vol);
+        if (strncmp(mcpPath, m.vol, n) == 0) { snprintf(out, outSize, "%s%s", m.mnt, mcpPath + n); return true; }
+    }
+    return false;
+}
+
+// On-screen notification (Aroma's NotificationModule) while the list takes a while: first use,
+// new icons to copy, sizes to measure. Not shown when there is nothing new.
+static NotificationModuleHandle s_note = 0;
+static bool s_noteOn = false;
+static void note(const char *fmt, ...) {
+    char t[128];
+    va_list a;
+    va_start(a, fmt);
+    vsnprintf(t, sizeof(t), fmt, a);
+    va_end(a);
+    if (!s_noteOn) s_noteOn = NotificationModule_AddDynamicNotification(t, &s_note) == NOTIFICATION_MODULE_RESULT_SUCCESS;
+    else NotificationModule_UpdateDynamicNotificationText(s_note, t);
+}
+static void note_end(const char *fmt, ...) {
+    if (!s_noteOn) return;
+    char t[128];
+    va_list a;
+    va_start(a, fmt);
+    vsnprintf(t, sizeof(t), fmt, a);
+    va_end(a);
+    NotificationModule_UpdateDynamicNotificationText(s_note, t);
+    NotificationModule_FinishDynamicNotification(s_note, 3.0f);
+    s_noteOn = false;
+}
+
+static int cache_main(int, const char **) {
+    int result = 0;
+    mkdir("fs:/vol/external01/wiiu/eshop-u", 0777);
+    mkdir(CACHE_FS, 0777);
+    cache_step("1 lista de titulos");
+    struct stat first;
+    bool firstRun = stat(CACHE_FS "/titles.json", &first) != 0;
+    if (firstRun) note("eShop-U: preparando la lista de juegos...");
+    int h = MCP_Open();
+    uint32_t count = 0;
+    if (h < 0) { cache_step("error MCP_Open %d", h); note_end("eShop-U: error al leer los juegos"); g_cache_result = -1; s_cacheBusy = false; return 0; }
+    MCPError e = MCP_TitleListByAppType(h, MCP_APP_TYPE_GAME, &count, s_mcpList, sizeof(s_mcpList));
+    uint32_t nu = 0, nd = 0;
+    if (MCP_TitleListByAppType(h, MCP_APP_TYPE_GAME_UPDATE, &nu, s_extList, sizeof(s_extList)) < 0) nu = 0;
+    if (nu > 400) nu = 400;
+    if (nu < 400 && MCP_TitleListByAppType(h, MCP_APP_TYPE_GAME_DLC, &nd, s_extList + nu, (400 - nu) * sizeof(MCPTitleListType)) < 0) nd = 0;
+    if (nu + nd > 400) nd = 400 - nu;
+    s_extCount = nu + nd;
+    MCP_Close(h);
+    if (e < 0) { cache_step("error MCP lista %d", e); note_end("eShop-U: error al leer los juegos"); g_cache_result = -2; s_cacheBusy = false; return 0; }
+    if (count > 300) count = 300;
+    cache_step("2 %u juegos, montando unidades", (unsigned) count);
+    bool mocha = Mocha_InitLibrary() == MOCHA_RESULT_SUCCESS;
+    int mu = -99, mm = -99, mu2 = -99;
+    if (mocha) {
+        mu  = Mocha_MountFS("eshopu_usb", nullptr, "/vol/storage_usb01");
+        mm  = Mocha_MountFS("eshopu_mlc", nullptr, "/vol/storage_mlc01");
+        mu2 = Mocha_MountFS("eshopu_usb2", nullptr, "/vol/storage_usb02");
+    }
+    cache_step("3 mocha=%d usb=%d mlc=%d", mocha ? 1 : 0, mu, mm);
+    int used = snprintf(s_cacheJson, sizeof(s_cacheJson), "{\"ok\":1,\"titles\":[");
+    int icons = 0;
+    for (uint32_t i = 0; i < count; i++) {
+        char path[60], dev[12], name[300] = "", pub[160] = "", dir[128], p[160], out[128];
+        memcpy(path, s_mcpList[i].path, 56);
+        path[56] = '\0';
+        memcpy(dev, s_mcpList[i].indexedDevice, 10);
+        dev[10] = '\0';
+        unsigned long long id = s_mcpList[i].titleId;
+        if (mocha && title_dir(path, dir, sizeof(dir))) {
+            cache_step("4 juego %u/%u %s", (unsigned) i + 1, (unsigned) count, dir);
+            if (s_noteOn) note("eShop-U: leyendo juegos %u/%u", (unsigned) i + 1, (unsigned) count);
+            snprintf(p, sizeof(p), "%s/meta/meta.xml", dir);
+            int n = read_file(p, s_meta, sizeof(s_meta) - 1);
+            if (n > 0) {
+                s_meta[n] = 0;
+                const char *xml = (const char *) s_meta;
+                if (!meta_value(xml, "longname_es", name, sizeof(name))) meta_value(xml, "longname_en", name, sizeof(name));
+                if (!meta_value(xml, "publisher_es", pub, sizeof(pub))) meta_value(xml, "publisher_en", pub, sizeof(pub));
+            }
+            snprintf(out, sizeof(out), "%s/%016llx.tga", CACHE_FS, id);
+            struct stat st;
+            if (stat(out, &st) != 0) {
+                snprintf(p, sizeof(p), "%s/meta/iconTex.tga", dir);
+                note("eShop-U: copiando iconos %u/%u", (unsigned) i + 1, (unsigned) count);
+                n = read_file(p, s_cacheBuf, sizeof(s_cacheBuf));
+                if (n > 18 && write_file(out, s_cacheBuf, n)) icons++;
+            } else {
+                icons++;
+            }
+        }
+        int w = snprintf(s_cacheJson + used, sizeof(s_cacheJson) - used,
+                         "%s{\"id\":\"%016llx\",\"name\":\"%s\",\"pub\":\"%s\",\"dev\":\"%s\",\"ver\":%u,\"upd\":%d,\"dlc\":%d}",
+                         i ? "," : "", id, name, pub, dev, (unsigned) s_mcpList[i].titleVersion, ext_version(id, 0x0005000E),
+                         ext_version(id, 0x0005000C) >= 0 ? 1 : 0);
+        if (w < 0 || used + w >= (int) sizeof(s_cacheJson) - 4) break;
+        used += w;
+        result++;
+    }
+    used += snprintf(s_cacheJson + used, sizeof(s_cacheJson) - used, "]}");
+    if (!write_file(CACHE_FS "/titles.json", s_cacheJson, used)) result = -4;
+    if (mocha) {
+        int sn = read_file(CACHE_FS "/sizes.txt", s_sizes, sizeof(s_sizes) - 1);
+        s_sizes[sn > 0 ? sn : 0] = '\0';
+        int measured = 0;
+        for (uint32_t i = 0; i < count && result > 0; i++) {
+            char key[32], dir[128], path[256];
+            snprintf(key, sizeof(key), "%016llx %u ", s_mcpList[i].titleId, (unsigned) s_mcpList[i].titleVersion);
+            if (strstr(s_sizes, key)) continue;
+            char mp[60];
+            memcpy(mp, s_mcpList[i].path, 56);
+            mp[56] = '\0';
+            if (!title_dir(mp, dir, sizeof(dir))) continue;
+            cache_step("6 tamano %u/%u", (unsigned) i + 1, (unsigned) count);
+            note("eShop-U: midiendo el tamano de los juegos %u/%u", (unsigned) i + 1, (unsigned) count);
+            int len = snprintf(path, sizeof(path), "%s", dir);
+            unsigned long long bytes = dir_size(path, len, sizeof(path), 0);
+            if (!bytes) continue;
+            FILE *f = fopen(CACHE_FS "/sizes.txt", "a");
+            if (!f) break;
+            fprintf(f, "%s%llu\n", key, bytes);
+            fclose(f);
+            measured++;
+        }
+        cache_step("7 tamanos medidos: %d", measured);
+    }
+    if (mocha) {
+        if (mu == MOCHA_RESULT_SUCCESS) Mocha_UnmountFS("eshopu_usb");
+        if (mm == MOCHA_RESULT_SUCCESS) Mocha_UnmountFS("eshopu_mlc");
+        if (mu2 == MOCHA_RESULT_SUCCESS) Mocha_UnmountFS("eshopu_usb2");
+        Mocha_DeInitLibrary();
+    }
+    cache_step("5 listo: %d juegos, %d iconos", result, icons);
+    if (result >= 0) note_end("eShop-U: lista de juegos lista (%d)", result);
+    else note_end("eShop-U: no se pudo leer la lista de juegos");
+    g_cache_result = result;
+    s_cacheBusy    = false;
+    return 0;
+}
+
+void local_server_cache_titles() {
+    if (s_cacheBusy) return;
+    s_cacheBusy = true;
+    memset(&s_cacheThread, 0, sizeof(s_cacheThread));
+    if (!OSCreateThread(&s_cacheThread, cache_main, 0, nullptr, s_cacheStack + sizeof(s_cacheStack), sizeof(s_cacheStack), 25,
+                        (OSThreadAttributes) (OS_THREAD_ATTRIB_AFFINITY_ANY | OS_THREAD_ATTRIB_DETACHED))) {
+        s_cacheBusy = false;
+        return;
+    }
+    OSSetThreadName(&s_cacheThread, "eShop-U titles");
+    OSResumeThread(&s_cacheThread);
+}
+
+// ---- inside the eShop: SD files only
+static char s_titlesJson[0xC000] __attribute__((aligned(0x40)));
+
+static void handle_titles(int c) {
+    int n = -1;
+    if (sd_begin(s_srvSd)) {
+        char rel[96], abs[200];
+        snprintf(rel, sizeof(rel), "%s/titles.json", CACHE_DIR_REL);
+        sd_path(s_srvSd, rel, abs, sizeof(abs));
+        n = sd_read_abs(s_srvSd, abs, s_titlesJson, sizeof(s_titlesJson) - 1);
+        sd_end(s_srvSd);
+    }
+    static int s_logged = 0;
+    if (!s_logged++) diag("titles: cache %d bytes", n);
+    if (n <= 0) { reply_json(c, "{\"ok\":1,\"nocache\":1,\"titles\":[]}"); return; }
+    s_titlesJson[n] = '\0';
+    reply_json(c, s_titlesJson);
+}
+
+// ---------------------------------------------------------------------------
+// WUP install (homebrew channels only): sd:/install/<dir>/ -> internal memory or USB
+// ---------------------------------------------------------------------------
+// Only title IDs 00050000-xxxxxxxx that are NOT in the range Nintendo uses for retail and
+// eShop games (00050000-1xxxxx00: unique id in the middle, low byte 00).
+static bool homebrew_tid(unsigned long long tid) {
+    uint32_t hi = (uint32_t) (tid >> 32), lo = (uint32_t) tid;
+    if (hi != 0x00050000) return false;
+    if ((lo >> 28) == 1 && (lo & 0xFF) == 0) return false;
+    return true;
+}
+
+enum { WUP_IDLE = 0, WUP_CHECK, WUP_INSTALL, WUP_DONE, WUP_ERROR };
+static volatile int s_wupState = WUP_IDLE;
+static char s_wupDir[40], s_wupErr[48];
+static volatile int s_wupUsb = 0;
+static volatile unsigned long long s_wupTid = 0, s_wupGot = 0, s_wupTotal = 0;
+static SdSession s_wupSd;
+static uint8_t s_tmd[0x4000] __attribute__((aligned(0x40)));
+static MCPInstallInfo s_wupInfo __attribute__((aligned(0x40)));
+static MCPInstallTitleInfo s_wupTitleInfo __attribute__((aligned(0x40)));
+static MCPInstallProgress s_wupProg __attribute__((aligned(0x40)));
+static char s_wupPath[96] __attribute__((aligned(0x40)));
+static OSThread s_wupThread __attribute__((aligned(16)));
+static uint8_t s_wupStack[0x4000] __attribute__((aligned(16)));
+
+static int wup_fail(const char *e) {
+    snprintf(s_wupErr, sizeof(s_wupErr), "%s", e);
+    diag("wup: error %s", e);
+    s_wupState = WUP_ERROR;
+    return 0;
+}
+
+static int wup_main(int, const char **) {
+    char rel[96];
+    // 1. the package: title.tmd + title.tik + title.cert, title id from the TMD
+    if (!sd_begin(s_wupSd)) return wup_fail("sd");
+    snprintf(rel, sizeof(rel), "install/%s/title.tmd", s_wupDir);
+    int n = sd_read_small(s_wupSd, rel, (char *) s_tmd, sizeof(s_tmd));
+    bool tik = false, cert = false;
+    char tmp[8];
+    snprintf(rel, sizeof(rel), "install/%s/title.tik", s_wupDir);
+    tik = sd_read_small(s_wupSd, rel, tmp, sizeof(tmp)) > 0;
+    snprintf(rel, sizeof(rel), "install/%s/title.cert", s_wupDir);
+    cert = sd_read_small(s_wupSd, rel, tmp, sizeof(tmp)) > 0;
+    sd_end(s_wupSd);
+    if (n < 0x1A0) return wup_fail("tmd");
+    if (!tik || !cert) return wup_fail("files");
+    unsigned long long tid = 0;
+    for (int i = 0; i < 8; i++) tid = (tid << 8) | s_tmd[0x18C + i];
+    s_wupTid = tid;
+    if (!homebrew_tid(tid)) return wup_fail("not-homebrew");
+
+    // 2. MCP: where to install, and a path IOSU can read
+    s_wupState = WUP_INSTALL;
+    int h = MCP_Open();
+    if (h < 0) return wup_fail("mcp");
+    MCP_InstallSetTargetDevice(h, s_wupUsb ? MCP_INSTALL_TARGET_USB : MCP_INSTALL_TARGET_MLC);
+    MCP_InstallSetTargetUsb(h, s_wupUsb ? 1 : 0);
+    snprintf(s_wupPath, sizeof(s_wupPath), "/vol/external01/install/%s", s_wupDir);
+    MCPError r = MCP_InstallGetInfo(h, s_wupPath, &s_wupInfo);
+    bool mounted = false;
+    if (r < 0) {
+        diag("wup: info %s = %x", s_wupPath, (unsigned) r);
+        if (Mocha_InitLibrary() == MOCHA_RESULT_SUCCESS &&
+            Mocha_MountFS("eshopu_wup", "/dev/sdcard01", "/vol/eshopu_sd") == MOCHA_RESULT_SUCCESS) {
+            mounted = true;
+            snprintf(s_wupPath, sizeof(s_wupPath), "/vol/eshopu_sd/install/%s", s_wupDir);
+            r = MCP_InstallGetInfo(h, s_wupPath, &s_wupInfo);
+            diag("wup: info %s = %x", s_wupPath, (unsigned) r);
+        }
+    }
+    if (r < 0) {
+        MCP_Close(h);
+        if (mounted) Mocha_UnmountFS("eshopu_wup");
+        return wup_fail("info");
+    }
+    diag("wup: instalando %016llx en %s desde %s", tid, s_wupUsb ? "USB" : "memoria interna", s_wupPath);
+    r = MCP_InstallTitleAsync(h, s_wupPath, &s_wupTitleInfo);
+    if (r < 0) {
+        diag("wup: install = %x", (unsigned) r);
+        MCP_Close(h);
+        if (mounted) Mocha_UnmountFS("eshopu_wup");
+        return wup_fail("install");
+    }
+    // 3. progress until MCP is done (it may take a moment to report it started)
+    bool started = false;
+    for (int waited = 0;; waited += 250) {
+        OSSleepTicks(OSMillisecondsToTicks(250));
+        memset(&s_wupProg, 0, sizeof(s_wupProg));
+        if (MCP_InstallGetProgress(h, &s_wupProg) < 0) break;
+        if (s_wupProg.inProgress) {
+            started      = true;
+            s_wupGot     = s_wupProg.sizeProgress;
+            s_wupTotal   = s_wupProg.sizeTotal;
+        } else if (started || waited > 5000) {
+            break;
+        }
+    }
+    // 4. installed = MCP knows the title now
+    MCPTitleListType ti;
+    memset(&ti, 0, sizeof(ti));
+    r = MCP_GetTitleInfo(h, tid, &ti);
+    MCP_Close(h);
+    if (mounted) Mocha_UnmountFS("eshopu_wup");
+    if (r < 0) {
+        diag("wup: titulo no instalado (%x)", (unsigned) r);
+        return wup_fail("not-installed");
+    }
+    diag("wup: instalado %016llx en %.10s", tid, ti.indexedDevice);
+    s_wupState = WUP_DONE;
+    return 0;
+}
+
+static void handle_wup(int c, const char *q) {
+    if (s_wupState == WUP_CHECK || s_wupState == WUP_INSTALL) { reply_json(c, "{\"ok\":0,\"err\":\"busy\"}"); return; }
+    if (s_dlState == DL_CONNECT || s_dlState == DL_GET || s_dlState == DL_VERIFY || s_dlState == DL_EXTRACT) {
+        reply_json(c, "{\"ok\":0,\"err\":\"busy\"}");
+        return;
+    }
+    char dir[40], tgt[8];
+    if (!qparam(q, "dir", dir, sizeof(dir)) || !safe_name(dir, 32)) { reply_json(c, "{\"ok\":0,\"err\":\"params\"}"); return; }
+    snprintf(s_wupDir, sizeof(s_wupDir), "%s", dir);
+    s_wupUsb   = qparam(q, "to", tgt, sizeof(tgt)) && strcmp(tgt, "usb") == 0;
+    s_wupErr[0] = '\0';
+    s_wupGot = s_wupTotal = 0;
+    s_wupTid   = 0;
+    s_wupState = WUP_CHECK;
+    if (!start_thread(&s_wupThread, s_wupStack, sizeof(s_wupStack), wup_main, "eShop-U WUP")) {
+        wup_fail("thread");
+        reply_json(c, "{\"ok\":0,\"err\":\"thread\"}");
+        return;
+    }
+    reply_json(c, "{\"ok\":1}");
+}
+
+static void handle_wupstatus(int c) {
+    static const char *names[] = {"idle", "check", "install", "done", "error"};
+    char j[200];
+    snprintf(j, sizeof(j), "{\"state\":\"%s\",\"tid\":\"%016llx\",\"got\":%llu,\"total\":%llu,\"err\":\"%s\"}", names[s_wupState],
+             (unsigned long long) s_wupTid, (unsigned long long) s_wupGot, (unsigned long long) s_wupTotal, s_wupErr);
+    reply_json(c, j);
+}
+
+static void handle_sizes(int c) {
+    int n = -1;
+    if (sd_begin(s_srvSd)) {
+        char rel[96], abs[200];
+        snprintf(rel, sizeof(rel), "%s/sizes.txt", CACHE_DIR_REL);
+        sd_path(s_srvSd, rel, abs, sizeof(abs));
+        n = sd_read_abs(s_srvSd, abs, s_titlesJson, sizeof(s_titlesJson) - 1);
+        sd_end(s_srvSd);
+    }
+    if (n < 0) n = 0;
+    reply(c, 200, "text/plain", s_titlesJson, n);
+}
+
+// Free space for the "Space requirements" section: SD card, console memory and USB drive.
+static void handle_space(int c) {
+    uint64_t sd = 0, mlc = 0, usb = 0;
+    bool okSd = false, okMlc = false, okUsb = false;
+    if (sd_begin(s_srvSd)) {
+        char p[160];
+        snprintf(p, sizeof(p), "%s/", s_srvSd.mount);
+        okSd = FSGetFreeSpaceSize(&s_srvSd.cli, &s_srvSd.blk, p, &sd, FS_ERROR_FLAG_ALL) == FS_STATUS_OK;
+        if (sd_unlock(s_srvSd)) {
+            okMlc = FSGetFreeSpaceSize(&s_srvSd.cli, &s_srvSd.blk, "/vol/storage_mlc01/", &mlc, FS_ERROR_FLAG_ALL) == FS_STATUS_OK;
+            okUsb = FSGetFreeSpaceSize(&s_srvSd.cli, &s_srvSd.blk, "/vol/storage_usb01/", &usb, FS_ERROR_FLAG_ALL) == FS_STATUS_OK;
+        }
+        sd_end(s_srvSd);
+    }
+    char j[160];
+    snprintf(j, sizeof(j), "{\"ok\":1,\"sd\":%lld,\"mlc\":%lld,\"usb\":%lld}",
+             okSd ? (long long) sd : -1LL, okMlc ? (long long) mlc : -1LL, okUsb ? (long long) usb : -1LL);
+    reply_json(c, j);
+}
+
+static void handle_icon(int c, const char *q) {
+    char id[24];
+    if (!qparam(q, "id", id, sizeof(id)) || strlen(id) != 16 || strspn(id, "0123456789abcdef") != 16) {
+        reply(c, 404, "text/plain", "id", 2);
+        return;
+    }
+    int n = -1;
+    if (sd_begin(s_srvSd)) {
+        char rel[96], abs[200];
+        snprintf(rel, sizeof(rel), "%s/%s.tga", CACHE_DIR_REL, id);
+        sd_path(s_srvSd, rel, abs, sizeof(abs));
+        n = sd_read_abs(s_srvSd, abs, s_img, sizeof(s_img));
+        sd_end(s_srvSd);
+    }
+    if (n > 0) { send_tga_as_bmp(c, s_img, (size_t) n); return; }
+    reply(c, 404, "text/plain", "no icon", 7);
+}
+
+static void send_tga_as_bmp(int c, const uint8_t *t, size_t size) {
+    if (size < 18 || t[2] != 2 || (t[16] != 32 && t[16] != 24)) {
+        reply(c, 404, "text/plain", "format", 6);
+        return;
+    }
+    uint32_t w = t[12] | (t[13] << 8), h = t[14] | (t[15] << 8), bpp = t[16];
+    uint32_t off = 18 + t[0], data = w * h * (bpp / 8);
+    if (off + data > size) { reply(c, 404, "text/plain", "short", 5); return; }
+    int32_t bh = (t[17] & 0x20) ? -(int32_t) h : (int32_t) h; // TGA top-left origin -> top-down BMP
+    uint8_t hd[54];
+    memset(hd, 0, sizeof(hd));
+    auto le32 = [&](int at, uint32_t v) { hd[at] = v; hd[at + 1] = v >> 8; hd[at + 2] = v >> 16; hd[at + 3] = v >> 24; };
+    hd[0] = 'B';
+    hd[1] = 'M';
+    le32(2, 54 + data);
+    le32(10, 54);
+    le32(14, 40);
+    le32(18, w);
+    le32(22, (uint32_t) bh);
+    hd[26] = 1;
+    hd[28] = (uint8_t) bpp;
+    le32(34, data);
+    le32(38, 2835);
+    le32(42, 2835);
+    char head[256];
+    int n = snprintf(head, sizeof(head),
+                     "HTTP/1.0 200 OK\r\nContent-Type: image/bmp\r\nContent-Length: %u\r\n"
+                     "Access-Control-Allow-Origin: *\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
+                     (unsigned) (54 + data));
+    send_all(c, head, n);
+    send_all(c, hd, 54);
+    send_all(c, t + off, data);
+}
+
+// ---------------------------------------------------------------------------
+// Server
+// ---------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
+// Proxy: everything that is not a plugin endpoint is fetched from the store server.
+// ---------------------------------------------------------------------------
+#define NWORKERS 4
+// Two sets of server threads. Threads of a previous launch can stay blocked forever in accept()
+// on a socket of a socket-library session that no longer exists; their set is then left alone
+// and the other one is used. Each worker has its own buffers (slot = set * NWORKERS + w).
+#define NSETS 2
+#define NSLOTS (NSETS * NWORKERS)
+static uint8_t s_pbuf[NSLOTS][0x4000];
+static char s_req[NSLOTS][4096];
+static char s_raw[NSLOTS][4096];
+static OSMutex s_apiMutex;   // plugin endpoints share static buffers: one at a time
+static OSMutex s_upMutex;    // upstream address cache
+static OSThread s_wThread[NSLOTS] __attribute__((aligned(16)));
+static uint8_t s_wStack[NSLOTS][0x6000] __attribute__((aligned(16)));
+static struct sockaddr_in s_up;
+static bool s_upOk = false;
+static int s_proxied = 0;
+
+static bool upstream_addr_locked() {
+    if (s_upOk) return true;
+    memset(&s_up, 0, sizeof(s_up));
+    s_up.sin_family = AF_INET;
+    s_up.sin_port   = htons(g_cfg.port);
+    if (RPLWRAP(inet_pton)(AF_INET, g_cfg.host, &s_up.sin_addr) != 1) {
+        struct hostent *he = RPLWRAP(gethostbyname)(g_cfg.host);
+        if (!he || !he->h_addr_list || !he->h_addr_list[0]) { diag("proxy: DNS fallo para %s", g_cfg.host); return false; }
+        memcpy(&s_up.sin_addr, he->h_addr_list[0], 4);
+    }
+    s_upOk = true;
+    return true;
+}
+
+static bool upstream_addr(struct sockaddr_in *out) {
+    OSLockMutex(&s_upMutex);
+    bool ok = upstream_addr_locked();
+    if (ok) *out = s_up;
+    OSUnlockMutex(&s_upMutex);
+    return ok;
+}
+
+static bool skip_header(const char *line, int len) {
+    static const char *const drop[] = {"host:", "connection:", "keep-alive:", "proxy-", "upgrade:"};
+    for (auto d : drop) {
+        int n = (int) strlen(d);
+        if (len >= n && strncasecmp(line, d, n) == 0) return true;
+    }
+    return false;
+}
+
+static struct sockaddr_in s_hbUp;
+static bool s_hbOk = false;
+
+static bool hbas_addr(struct sockaddr_in *out) {
+    OSLockMutex(&s_upMutex);
+    if (!s_hbOk) {
+        memset(&s_hbUp, 0, sizeof(s_hbUp));
+        s_hbUp.sin_family = AF_INET;
+        s_hbUp.sin_port   = htons(80);
+        struct hostent *he = RPLWRAP(gethostbyname)(HBAS_HOST);
+        if (he && he->h_addr_list && he->h_addr_list[0]) {
+            memcpy(&s_hbUp.sin_addr, he->h_addr_list[0], 4);
+            s_hbOk = true;
+        }
+    }
+    bool ok = s_hbOk;
+    if (ok) *out = s_hbUp;
+    OSUnlockMutex(&s_upMutex);
+    return ok;
+}
+
+// hb: requests under /__hbas__/ go to the App Store CDN (path without the prefix).
+static void proxy(int c, const char *raw, uint8_t *pbuf, int pbufSize, bool hb = false) {
+    // Target = text between "GET " and the next space, as sent by the browser.
+    const char *t = raw + 4, *te = strchr(t, ' ');
+    if (!te || te - t > 1500 || t[0] != '/') { reply(c, 400, "text/plain", "bad", 3); return; }
+    if (hb) t += 9; // "/__hbas__/x" -> "/x"
+    struct sockaddr_in up;
+    if (!(hb ? hbas_addr(&up) : upstream_addr(&up))) { reply(c, 502, "text/plain", "dns", 3); return; }
+    int s = RPLWRAP(socket)(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    if (s < 0) { reply(c, 502, "text/plain", "socket", 6); return; }
+    if (RPLWRAP(connect)(s, (struct sockaddr *) &up, sizeof(up)) < 0) {
+        RPLWRAP(socketclose)(s);
+        s_upOk = false; // resolve again next time
+        if (s_proxied < 3) diag("proxy: no se pudo conectar con %s:%d", g_cfg.host, g_cfg.port);
+        reply(c, 502, "text/plain", "connect", 7);
+        return;
+    }
+    char *o = (char *) pbuf;
+    int n = 0, cap = pbufSize - 64;
+    n += snprintf(o + n, cap - n, "GET %.*s HTTP/1.0\r\n", (int) (te - t), t);
+    if (hb) n += snprintf(o + n, cap - n, "Host: " HBAS_HOST "\r\n");
+    else if (g_cfg.port == 80) n += snprintf(o + n, cap - n, "Host: %s\r\n", g_cfg.host);
+    else n += snprintf(o + n, cap - n, "Host: %s:%d\r\n", g_cfg.host, g_cfg.port);
+    const char *line = strstr(raw, "\r\n");
+    while (line && n < cap) {
+        line += 2;
+        const char *end = strstr(line, "\r\n");
+        if (!end || end == line) break;
+        int len = (int) (end - line);
+        if (!skip_header(line, len) && n + len + 2 < cap) {
+            memcpy(o + n, line, len);
+            n += len;
+            o[n++] = '\r';
+            o[n++] = '\n';
+        }
+        line = end;
+    }
+    n += snprintf(o + n, pbufSize - n, "Connection: close\r\n\r\n");
+    if (send_all(s, o, n)) {
+        for (;;) {
+            int r = RPLWRAP(recv)(s, pbuf, pbufSize, 0);
+            if (r <= 0) break;
+            if (!send_all(c, pbuf, r)) break;
+        }
+    }
+    RPLWRAP(socketclose)(s);
+    if (++s_proxied <= 2) diag("proxy: %.*s servido", (int) (te - t > 60 ? 60 : te - t), t);
+}
+
+// Store server chosen in the page's settings: /server?host=<name or IP>&port=<n>.
+// The new server must answer GET /catalog.json with 200 before it is used and saved
+// to the ini, so a typo can't leave the eShop without a page.
+static bool host_ok(const char *h) {
+    size_t n = strlen(h);
+    if (n == 0 || n > 63) return false;
+    for (size_t i = 0; i < n; i++) {
+        char ch = h[i];
+        if (!((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '.' || ch == '-')) return false;
+    }
+    return true;
+}
+
+static int server_check(const char *host, int port) {
+    struct sockaddr_in a;
+    memset(&a, 0, sizeof(a));
+    a.sin_family = AF_INET;
+    a.sin_port   = htons(port);
+    if (RPLWRAP(inet_pton)(AF_INET, host, &a.sin_addr) != 1) {
+        struct hostent *he = RPLWRAP(gethostbyname)(host);
+        if (!he || !he->h_addr_list || !he->h_addr_list[0]) return 1; // dns
+        memcpy(&a.sin_addr, he->h_addr_list[0], 4);
+    }
+    int s = RPLWRAP(socket)(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    if (s < 0) return 2;
+    if (RPLWRAP(connect)(s, (struct sockaddr *) &a, sizeof(a)) < 0) { RPLWRAP(socketclose)(s); return 2; } // connect
+    char req[160], resp[64];
+    int n = snprintf(req, sizeof(req), "GET /catalog.json HTTP/1.0\r\nHost: %s\r\nConnection: close\r\n\r\n", host);
+    int got = 0;
+    if (send_all(s, req, n)) {
+        while (got < (int) sizeof(resp) - 1) {
+            int r = RPLWRAP(recv)(s, resp + got, sizeof(resp) - 1 - got, 0);
+            if (r <= 0) break;
+            got += r;
+            if (memchr(resp, '\n', got)) break;
+        }
+    }
+    RPLWRAP(socketclose)(s);
+    resp[got] = '\0';
+    if (strncmp(resp, "HTTP/1.", 7) != 0) return 3;                  // no answer
+    if (strncmp(resp + 8, " 200", 4) != 0) return 4;                 // no catalog.json there
+    return 0;
+}
+
+static void handle_server(int c, const char *q) {
+    char host[64], ports[8];
+    if (!qparam(q, "host", host, sizeof(host)) || !host_ok(host)) { reply_json(c, "{\"ok\":0,\"err\":\"host\"}"); return; }
+    int port = qparam(q, "port", ports, sizeof(ports)) ? atoi(ports) : 80;
+    if (port < 1 || port > 65535) { reply_json(c, "{\"ok\":0,\"err\":\"port\"}"); return; }
+    static const char *const ERR[] = {"", "dns", "connect", "noanswer", "nocatalog"};
+    int e = server_check(host, port);
+    if (e) {
+        char j[64];
+        snprintf(j, sizeof(j), "{\"ok\":0,\"err\":\"%s\"}", ERR[e]);
+        reply_json(c, j);
+        return;
+    }
+    static char ini[0x1000], tmp[0x1100], out[0x1100];
+    bool ok = false;
+    if (sd_begin(s_srvSd)) {
+        int n = sd_read_small(s_srvSd, INI_REL, ini, sizeof(ini));
+        if (n < 0) ini[0] = '\0';
+        char pv[8];
+        snprintf(pv, sizeof(pv), "%d", port);
+        int m = ini_set(ini, "server", host, tmp, sizeof(tmp));
+        if (m > 0) m = ini_set(tmp, "port", pv, out, sizeof(out));
+        ok = m > 0 && sd_write_small(s_srvSd, INI_REL, out, m);
+        sd_end(s_srvSd);
+    }
+    // use it right away (also when the SD could not be written: then only until the eShop closes)
+    OSLockMutex(&s_upMutex);
+    snprintf(g_cfg.host, sizeof(g_cfg.host), "%s", host);
+    g_cfg.port = port;
+    s_upOk     = false;
+    OSUnlockMutex(&s_upMutex);
+    diag("servidor de la tienda: %s:%d%s", host, port, ok ? "" : " (no se pudo guardar en el ini)");
+    reply_json(c, ok ? "{\"ok\":1}" : "{\"ok\":1,\"saved\":0}");
+}
+
+static void handle(int c, int w) {
+    char *req = s_req[w];
+    char *raw = s_raw[w];
+    int have = 0;
+    while (have < 4096 - 1) {
+        int n = RPLWRAP(recv)(c, req + have, 4096 - 1 - have, 0);
+        if (n <= 0) break;
+        have += n;
+        req[have] = '\0';
+        if (strstr(req, "\r\n\r\n")) break;
+    }
+    if (have < 5 || strncmp(req, "GET ", 4) != 0) { reply(c, 400, "text/plain", "bad", 3); return; }
+    memcpy(raw, req, have + 1);
+    char *path = req + 4;
+    char *sp   = strchr(path, ' ');
+    if (sp) *sp = '\0';
+    char *q = strchr(path, '?');
+    if (q) *q++ = '\0';
+    else q = (char *) "";
+
+    if (strcmp(path, "/__plugin__/alive") == 0) { reply(c, 200, "text/plain", "ok", 2); return; }
+    static int s_logged = 0;
+    if (strncmp(path, "/__plugin__/", 12) == 0) {
+        path += 11;
+        if (s_logged++ < 12) diag("plugin: %s", path);
+    }
+    else if (strncmp(path, "/__hbas__/", 10) == 0) { proxy(c, raw, s_pbuf[w], sizeof(s_pbuf[w]), true); return; }
+    else if (s_proxy) { proxy(c, raw, s_pbuf[w], sizeof(s_pbuf[w])); return; }
+    OSLockMutex(&s_apiMutex);
+
+    if (strcmp(path, "/ping") == 0) handle_ping(c);
+    else if (strcmp(path, "/mii.bmp") == 0) handle_mii(c);
+    else if (strcmp(path, "/bgm") == 0) handle_bgm(c, q);
+    else if (strcmp(path, "/dl") == 0) handle_dl(c, q);
+    else if (strcmp(path, "/status") == 0) handle_status(c);
+    else if (strcmp(path, "/installed") == 0) handle_installed(c, q, false);
+    else if (strcmp(path, "/remove") == 0) handle_installed(c, q, true);
+    else if (strcmp(path, "/sdscan") == 0) handle_sdscan(c);
+    else if (strcmp(path, "/rmfile") == 0) handle_rmfile(c, q);
+    else if (strcmp(path, "/titles") == 0) handle_titles(c);
+    else if (strcmp(path, "/icon") == 0) handle_icon(c, q);
+    else if (strcmp(path, "/server") == 0) handle_server(c, q);
+    else if (strcmp(path, "/sizes") == 0) handle_sizes(c);
+    else if (strcmp(path, "/space") == 0) handle_space(c);
+    else if (strcmp(path, "/wup") == 0) handle_wup(c, q);
+    else if (strcmp(path, "/wupstatus") == 0) handle_wupstatus(c);
+    else reply(c, 404, "text/plain", "not found", 9);
+    OSUnlockMutex(&s_apiMutex);
+}
+
+// Each worker accepts and serves connections on its own, so an idle connection that the
+// browser opened in advance cannot hold up the others.
+// Every launch starts a new generation of threads; a thread of an older generation leaves as
+// soon as its accept() returns (it still serves a connection it got, with its own buffers).
+static int s_lsock = -1;
+static int s_port = 0;
+static int s_requests = 0;
+static volatile int s_gen = 0;            // current generation
+static volatile int s_setAlive[NSETS];    // threads of each set still running
+static int s_curSet = -1;
+
+static void serve_loop(int slot, int gen, int ls) {
+    int set = slot / NWORKERS, bad = 0;
+    __atomic_add_fetch(&s_setAlive[set], 1, __ATOMIC_SEQ_CST);
+    for (;;) {
+        int c = RPLWRAP(accept)(ls, nullptr, nullptr);
+        bool current = gen == s_gen;
+        if (c >= 0) {
+            bad = 0;
+            if (++s_requests <= 3) diag("servidor: peticion %d recibida (hilo %d)", s_requests, slot);
+            handle(c, slot);
+            RPLWRAP(socketclose)(c);
+            if (!current) break;
+            continue;
+        }
+        if (!current) break;
+        if (s_stopping) { g_srv_state = 0; break; }
+        static int s_acceptErr = 0;
+        int e = RPLWRAP(socketlasterr)();
+        if (s_acceptErr++ < 3) diag("servidor: accept fallo (%d) hilo %d", e, slot);
+        if (++bad >= 10) { // the eShop is closing (socket library gone): this launch is over
+            g_srv_state = 0;
+            break;
+        }
+        OSSleepTicks(OSMillisecondsToTicks(50));
+    }
+    __atomic_sub_fetch(&s_setAlive[set], 1, __ATOMIC_SEQ_CST);
+}
+static volatile int s_startLs = -1;
+static int worker_main(int arg, const char **) {
+    serve_loop(arg & 0xff, arg >> 8, s_startLs);
+    return 0;
+}
+
+static int free_set() {
+    for (int i = 0; i < NSETS; i++) {
+        int k = (s_curSet + 1 + i + NSETS) % NSETS; // prefer the set not used last time
+        if (s_setAlive[k] == 0) return k;
+    }
+    return -1;
+}
+
+// True if our server answers http://127.0.0.1:<port>/__plugin__/alive within ~0.4 s.
+// The state flag alone is not proof: threads of an earlier launch can look alive while blocked
+// on a dead socket.
+bool local_server_probe() {
+    if (s_port <= 0 || s_lsock < 0) return false;
+    int s = RPLWRAP(socket)(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    if (s < 0 || s >= NSYSNET_FD_SETSIZE) { if (s >= 0) RPLWRAP(socketclose)(s); return false; }
+    int one = 1;
+    RPLWRAP(setsockopt)(s, SOL_SOCKET, SO_NBIO, &one, sizeof(one));
+    struct sockaddr_in a;
+    memset(&a, 0, sizeof(a));
+    a.sin_family      = AF_INET;
+    a.sin_port        = htons(s_port);
+    a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    RPLWRAP(connect)(s, (struct sockaddr *) &a, sizeof(a));
+    bool ok = false;
+    nsysnet_fd_set fs;
+    struct nsysnet_timeval tv;
+    NSYSNET_FD_ZERO(&fs); NSYSNET_FD_SET(s, &fs);
+    tv.tv_sec = 0; tv.tv_usec = 200000;
+    if (RPLWRAP(select)(s + 1, nullptr, &fs, nullptr, &tv) > 0) {
+        static const char q[] = "GET /__plugin__/alive HTTP/1.0\r\n\r\n";
+        if (RPLWRAP(send)(s, q, sizeof(q) - 1, 0) == (int) sizeof(q) - 1) {
+            char r[16];
+            OSTime t0 = OSGetTime();
+            while (!ok && OSTicksToMilliseconds(OSGetTime() - t0) < 400) {
+                NSYSNET_FD_ZERO(&fs); NSYSNET_FD_SET(s, &fs);
+                tv.tv_sec = 0; tv.tv_usec = 100000;
+                if (RPLWRAP(select)(s + 1, &fs, nullptr, nullptr, &tv) <= 0) continue;
+                int n = RPLWRAP(recv)(s, r, sizeof(r), 0);
+                if (n <= 0) break;
+                ok = n >= 5 && memcmp(r, "HTTP/", 5) == 0;
+                break;
+            }
+        }
+    }
+    RPLWRAP(socketclose)(s);
+    return ok;
+}
+
+// The plugin's own threads must not trigger launch handling from the FS hooks.
+bool local_server_own_thread() {
+    OSThread *t = OSGetCurrentThread();
+    if (t == &s_dlThread || t == &s_srvThread) return true;
+    for (int i = 0; i < NSLOTS; i++) if (t == &s_wThread[i]) return true;
+    return false;
+}
+
+static void start_workers(int ls) {
+    int set = free_set();
+    if (set < 0) {
+        g_srv_state = -4;
+        diag("servidor: los %d grupos de hilos siguen ocupados", NSETS);
+        return;
+    }
+    int gen = s_gen + 1;
+    if (gen > 0xffffff) gen = 1;
+    s_gen     = gen;     // older threads leave after their next accept()
+    s_curSet  = set;
+    s_lsock   = ls;
+    s_startLs = ls;
+    int made  = 0;
+    for (int w = 0; w < NWORKERS; w++) {
+        int slot = set * NWORKERS + w;
+        memset(&s_wThread[slot], 0, sizeof(s_wThread[slot]));
+        if (OSCreateThread(&s_wThread[slot], worker_main, slot | (gen << 8), nullptr, s_wStack[slot] + sizeof(s_wStack[slot]),
+                           sizeof(s_wStack[slot]), 12, (OSThreadAttributes) (OS_THREAD_ATTRIB_AFFINITY_ANY | OS_THREAD_ATTRIB_DETACHED))) {
+            OSSetThreadName(&s_wThread[slot], "eShop-U worker");
+            OSResumeThread(&s_wThread[slot]);
+            made++;
+        }
+    }
+    g_srv_state = made ? 1 : -3;
+    diag("servidor: %d hilos nuevos (grupo %d, generacion %d) en 127.0.0.1:%d", made, set, gen, s_port);
+}
+
+static int srv_main(int, const char **) {
+    // direct mode (no proxy): listen on LOCAL_PORT
+    int one = 1;
+    struct sockaddr_in a;
+    int ls = RPLWRAP(socket)(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    if (ls < 0) { g_srv_state = -1; diag("servidor: socket() fallo (%d)", RPLWRAP(socketlasterr)()); return 0; }
+    RPLWRAP(setsockopt)(ls, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
+    memset(&a, 0, sizeof(a));
+    a.sin_family      = AF_INET;
+    a.sin_port        = htons(LOCAL_PORT);
+    a.sin_addr.s_addr = htonl(INADDR_ANY);
+    if (RPLWRAP(bind)(ls, (struct sockaddr *) &a, sizeof(a)) < 0 || RPLWRAP(listen)(ls, 4) < 0) {
+        diag("servidor: bind/listen en %d fallo (%d)", LOCAL_PORT, RPLWRAP(socketlasterr)());
+        RPLWRAP(socketclose)(ls);
+        g_srv_state = -2;
+        return 0;
+    }
+    s_port = LOCAL_PORT;
+    start_workers(ls);
+    return 0;
+}
+
+// Ports tried for the proxy, in order. SO_REUSEADDR is NOT set: a listening socket left over
+// from the previous eShop launch would otherwise share the port and receive the browser's
+// connections without anyone accepting them (error 111-1007 on every other launch).
+static const int PROXY_PORTS[] = {80, 8080, 8081, 8082, 8083};
+static int s_ownerUpid = -1;
+
+
+
+
+int local_server_open_proxy(bool enable) {
+    // The eShop is often kept in memory between launches: the previous launch's listening socket
+    // is then still open in this process and holds its port. Close it first.
+    if (s_ownerUpid >= 0 && (int) OSGetUPID() == s_ownerUpid) {
+        int old = s_lsock >= 0 ? s_lsock : s_listen;
+        if (old >= 0) {
+            s_stopping = true;
+            RPLWRAP(shutdown)(old, 2);
+            int r = RPLWRAP(socketclose)(old);
+            diag("proxy: socket anterior cerrado (%d)", r);
+        }
+    }
+    s_gen = s_gen + 1; // threads of the previous launch leave after their next accept()
+    // a free set of threads is needed for this launch (wait up to 1.5 s)
+    for (int i = 0; free_set() < 0 && i < 50; i++) OSSleepTicks(OSMillisecondsToTicks(30));
+    if (s_setAlive[0] || s_setAlive[1]) diag("proxy: hilos anteriores aun activos: %d + %d", (int) s_setAlive[0], (int) s_setAlive[1]);
+    s_ownerUpid = -1;
+    s_listen = -1;
+    s_lsock  = -1;
+    s_proxy  = false;
+    s_upOk   = false;
+    s_proxied = 0;
+    s_stopping = false;
+    if (!enable) return 0;
+    socket_lib_init();
+    OSTime t0 = OSGetTime();
+    for (int port : PROXY_PORTS) {
+        int ls = RPLWRAP(socket)(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+        if (ls < 0) { diag("proxy: socket() fallo (%d)", RPLWRAP(socketlasterr)()); return 0; }
+        struct sockaddr_in a;
+        memset(&a, 0, sizeof(a));
+        a.sin_family      = AF_INET;
+        a.sin_port        = htons(port);
+        a.sin_addr.s_addr = htonl(INADDR_LOOPBACK); // only the console itself
+        if (RPLWRAP(bind)(ls, (struct sockaddr *) &a, sizeof(a)) < 0 || RPLWRAP(listen)(ls, 16) < 0) {
+            diag("proxy: 127.0.0.1:%d ocupado (%d), probando otro", port, RPLWRAP(socketlasterr)());
+            RPLWRAP(socketclose)(ls);
+            continue;
+        }
+        s_listen    = ls;
+        s_port      = port;
+        s_proxy     = true;
+        s_ownerUpid = (int) OSGetUPID();
+        diag("proxy: 127.0.0.1:%d listo (%u ms, upid %d)", port, (unsigned) OSTicksToMilliseconds(OSGetTime() - t0), s_ownerUpid);
+        return port;
+    }
+    diag("proxy: ningun puerto libre");
+    return 0;
+}
+
+// Called from the exit hooks: close the listening socket while still inside the eShop process,
+// so the next launch finds the port free.
+volatile OSTime g_exit_at = 0;
+void local_server_stop(const char *why) {
+    g_exit_at = OSGetTime();
+    if (s_ownerUpid < 0 || (int) OSGetUPID() != s_ownerUpid) return;
+    s_stopping = true;
+    int ls = s_lsock >= 0 ? s_lsock : s_listen;
+    s_lsock = -1;
+    s_listen = -1;
+    s_ownerUpid = -1;
+    if (ls >= 0) {
+        RPLWRAP(shutdown)(ls, 2);
+        RPLWRAP(socketclose)(ls);
+    }
+    diag("servidor: cerrado (%s)", why);
+}
+
+void local_server_start() {
+    OSInitMutex(&s_apiMutex);
+    OSInitMutex(&s_upMutex);
+    socket_lib_init(); // already done by the applet; harmless
+    if (s_dlState != DL_DONE && s_dlState != DL_ERROR) s_dlState = DL_IDLE; // a download cut by closing the eShop
+    s_requests = 0;
+    s_stopping = false;
+    if (s_listen >= 0) { // proxy mode: the socket is open already
+        start_workers(s_listen);
+        return;
+    }
+    if (free_set() < 0) { g_srv_state = -4; diag("servidor: hilos ocupados"); return; }
+    if (!start_thread(&s_srvThread, s_srvStack, sizeof(s_srvStack), srv_main, "eShop-U server")) {
+        g_srv_state = -3;
+        diag("servidor: OSCreateThread fallo");
+    } else {
+        diag("servidor: hilo creado");
+    }
+}

@@ -1,0 +1,54 @@
+# Build output
+build/
+obj/
+*.o
+*.d
+*.elf
+*.map
+*.wps
+*.strip.elf
+
+# Private keys and certificates: never publish
+*.key
+*.pem
+*.csr
+*.srl
+
+# Data of the running shop server (users, reviews, admin password hash, logs)
+shop_cache/
+*.log
+
+# Nintendo images: each user downloads them with tools/get_assets.py (not redistributed)
+shop/ninja/img/geisha/*.png
+!shop/ninja/img/geisha/cc_*.png
+shop/ninja/img/native/*.png
+native_assets/
+
+# Programs uploaded to your own store
+shop/files/*
+!shop/files/.gitkeep
+shop/img/*
+!shop/img/.gitkeep
+
+# Old versions and temporary files
+*.bak
+*.backup
+*.tmp
+*.part
+tmp*/
+tmpclaude*/
+backups/
+
+# Editors and OS
+.vscode/
+.idea/
+*.swp
+*~
+.DS_Store
+Thumbs.db
+
+# Python
+__pycache__/
+*.pyc
+venv/
+.env

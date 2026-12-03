@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=1280, user-scalable=no">
+<title>eShop-U</title>
+<link rel="stylesheet" href="css/eshop.css?v=103">
+</head>
+<body>
+<!-- Side menu (same position and buttons as the Wii U eShop). Links so the applet's native cursor can select them. -->
+<div id="side">
+  <a href="#" class="side-item f" id="side-home" data-act="home">
+    <span class="hint">X</span>
+    <span class="side-ico ico-home"></span>
+    <span class="side-label" id="lbl-home">Inicio de eShop</span>
+  </a>
+  <a href="#" class="side-item f" id="side-mymenu" data-act="mymenu">
+    <span class="hint">Y</span>
+    <span class="dl-badge" id="dl-badge"></span>
+    <img class="side-ico side-mii" id="mii-side" src="img/mii.svg" alt="">
+    <span class="side-label" id="lbl-mymenu">Mi menú</span>
+  </a>
+  <a href="#" class="side-item f" id="side-balance" data-act="balance">
+    <span class="hint">+</span>
+    <span class="side-ico ico-wallet"></span>
+    <span class="side-label"><span id="lbl-balance">Saldo:</span><br><b id="balance">$0.00</b></span>
+  </a>
+  <a href="#" class="side-item f" id="side-search" data-act="search">
+    <span class="hint hint-minus">&minus;</span>
+    <span class="side-ico ico-search"></span>
+    <span class="side-label" id="lbl-search">Buscar</span>
+  </a>
+  <a href="#" class="side-item side-bottom f" id="side-back" data-act="back">
+    <span class="hint">B</span>
+    <span class="side-ico ico-close" id="back-ico"></span>
+    <span class="side-label" id="back-label">Cerrar</span>
+  </a>
+</div>
+
+<!-- Top bar (only on the home page) -->
+<div id="topbar">
+  <a href="#" class="top-btn f" data-act="code"><span class="top-ico ico-pencil"></span><span id="top-code">Introducir código<br>de descarga</span></a>
+  <a href="#" class="top-btn f" data-act="charts"><span class="top-ico ico-charts"></span><span id="top-charts">Clasificaciones</span></a>
+  <a href="#" class="top-btn f" data-act="news"><span class="top-ico ico-news"></span><span id="top-news">Noticias</span></a>
+  <a href="#" class="top-search f" data-act="search"><span class="top-ico ico-search-o"></span><span id="top-search">Buscar</span></a>
+</div>
+
+<div id="main"></div>
+
+<!-- Modal dialog -->
+<div id="dlg-back"></div>
+<div id="dlg">
+  <div id="dlg-text"></div>
+  <div id="dlg-btns"></div>
+</div>
+
+<div id="loading"><div class="spinner"></div></div>
+
+<script src="js/i18n.js?v=103"></script>
+<script src="js/eshop.js?v=103"></script>
+</body>
+</html>
