@@ -8,7 +8,7 @@
  * Catalog: catalog.json (this store) + the Homebrew App Store list (hb-app.store), read through /__hbas__/.
  */
 (function () {
-  var VERSION = '1.4.2';
+  var VERSION = '1.4.3';
 
   // ------------------------------------------------------------------ utils
   function $(id) { return document.getElementById(id); }
@@ -494,7 +494,7 @@
     var t = o && o.i18n && o.i18n[LANGS[LANG].id];
     return t && t[f] != null ? t[f] : (o ? o[f] : '');
   }
-  function price(it) { return it.price ? it.price : T('free'); }
+  function price(it) { var cents = priceCents(it); return cents ? money(cents) : T('free'); }
   function link(cls, act, arg, inner, extra) {
     return '<a href="#" class="' + cls + ' f" data-act="' + act + '"' + (arg != null ? ' data-arg="' + esc(arg) + '"' : '') + (extra || '') + '>' + inner + '</a>';
   }
@@ -617,7 +617,7 @@
   views.charts = function (arg) {
     var p = String(arg || '').split('|'), type = p[0] || 'dl', filter = p[1] || 'all', page = parseInt(p[2], 10) || 1;
     var filters = ['all'].concat(HB_CATS);
-    var h = crumb(T('charts')) + '<div class="chead">' +
+    var h = '<div class="chead"><div class="chead-title">' + esc(T('charts')) + '</div>' +
       '<div class="chead-col"><div class="lhead-lbl">' + esc(T('chart_type')) + '</div>' +
         selBox('charts', [['dl|' + filter + '|1', T('chart_dl')], ['new|' + filter + '|1', T('chart_new')]], type + '|' + filter + '|1') + '</div>' +
       '<div class="chead-col"><div class="lhead-lbl">' + esc(T('filter_by')) + '</div>' +
@@ -1396,14 +1396,14 @@
     if (busy()) {
       queueAdd(id);
       sound('decide');
-      dialog(T('queued', '<b>' + esc(it.name) + '</b>'), [{ label: T('dl_status'), fn: function () { location.replace(hashOf('queue')); } }, { label: T('ok'), primary: true, fn: function () { history.back(); } }]);
+      dialog(T('queued', '<b>' + esc(it.name) + '</b>'), [{ label: T('dl_status'), fn: function () { replaceCurrent('queue'); } }, { label: T('ok'), primary: true, fn: function () { back(); } }]);
       return;
     }
     $('loading').style.display = 'block';
     begin(it, function (j) {
       $('loading').style.display = 'none';
-      if (j && j.ok) { sound('decide'); location.replace(hashOf('queue')); return; }
-      if (j && j.err === 'busy') { queueAdd(id); CUR = CUR || { id: '', state: 'download', got: 0, total: 0 }; monitor(); location.replace(hashOf('queue')); return; }
+      if (j && j.ok) { sound('decide'); replaceCurrent('queue'); return; }
+      if (j && j.err === 'busy') { queueAdd(id); CUR = CUR || { id: '', state: 'download', got: 0, total: 0 }; monitor(); replaceCurrent('queue'); return; }
       sound('error');
       dialog(esc(T('start_fail')) + '<br>' + esc(j ? errText(j.err) : T('no_answer')), [{ label: T('ok'), primary: true }]);
     });
@@ -1635,7 +1635,7 @@
     for (var fi = 0; fi < WALLET.hist.length; fi++) l.push({ fund: WALLET.hist[fi], t: WALLET.hist[fi].t });
     l.sort(function (a, b) { return b.t - a.t; });
     if (!l.length) return h + '<div class="empty">' + esc(T('no_activity')) + '</div>';
-    h += '<div class="act-sum">' + esc(T('bal_now')) + ' <b>' + esc(money(WALLET.bal)) + '</b> &middot; ' + esc(T('act_total', l.length)) + ' &middot; ' + esc(T('act_spent')) + ' <b>$0.00</b></div>';
+    h += '<div class="act-sum">' + esc(T('bal_now')) + ' <b>' + esc(money(WALLET.bal)) + '</b> &middot; ' + esc(T('act_total', l.length)) + ' &middot; ' + esc(T('act_spent')) + ' <b>' + esc(money(0)) + '</b></div>';
     h += '<table class="act-table"><tr><th>' + esc(T('act_date')) + '</th><th>' + esc(T('act_item')) + '</th><th>' + esc(T('act_type')) + '</th><th>' + esc(T('act_amount')) + '</th></tr>';
     for (var i = 0; i < l.length; i++) {
       var fu = l[i].fund;
@@ -1649,7 +1649,7 @@
       var it = byId[l[i].id];
       h += '<tr><td>' + esc(fmtDay(l[i].t)) + '</td><td>' +
         (it ? link('act-link', 'title', it.id, '<span class="act-ico' + iconShapeClass(it) + '">' + art(it, 'icon') + '</span>' + esc(it.name)) : esc(l[i].id.replace(/^hb:/, ''))) +
-        '</td><td>' + esc(T('act_acq')) + '</td><td>$0.00</td></tr>';
+        '</td><td>' + esc(T('act_acq')) + '</td><td>' + esc(money(0)) + '</td></tr>';
     }
     return h + '</table>';
   };
@@ -1710,6 +1710,19 @@
         '<span class="accent-label">' + esc(T(ac.label)) + '</span>' + (selected ? '<span class="tick ico-check"></span>' : ''));
     }
     h += '</div>';
+    h += '<div class="group-title">' + esc(T('currency_title')) + '</div><div class="currency-control"><div class="selbox"><select id="currency-select" class="selbox-sel f" data-act="currency">';
+    var currencyLabel = '';
+    for (i = 0; i < CURRENCIES.length; i++) {
+      var cu = CURRENCIES[i];
+      if (cu.code === CURRENCY) currencyLabel = cu.code + ' — ' + cu.name;
+      h += '<option value="' + cu.code + '"' + (cu.code === CURRENCY ? ' selected' : '') + '>' + esc(cu.code + ' — ' + cu.name) + '</option>';
+    }
+    h += '</select><span class="selbox-txt">' + esc(currencyLabel) + '</span><span class="selbox-btn"><span class="tri"></span></span></div></div>';
+    if (CURRENCY !== 'USD' && currencyRate(CURRENCY))
+      h += '<div class="note currency-rate">' + esc(T('currency_rate', formatCurrency(100, CURRENCY), FX_CACHE.updated || '')) + '</div>';
+    else if (CURRENCY !== 'USD' || !FX_CACHE || !FX_CACHE.rates)
+      h += '<div class="note currency-rate">' + esc(T('currency_wait')) + '</div>';
+    h += '<div class="note currency-credit">Exchange rates by <a href="https://www.exchangerate-api.com" target="_blank">ExchangeRate-API.com</a>.</div>';
     var cur = (PLUG && PLUG.bgm) || load('bgm', 'auto'), list = bgmList();
     h += '<div class="group-title">' + esc(T('music')) + '</div>';
     if (PLUG) h += '<div class="note">' + esc(T('season_now', seasonName(PLUG.season))) + ' ' +
@@ -1842,15 +1855,49 @@
     var h = (location.hash || '').replace(/^#/, '');
     if (!h) return { view: 'home' };
     var i = h.indexOf('/');
-    return i < 0 ? { view: h } : { view: h.substr(0, i), arg: decodeURIComponent(h.substr(i + 1)) };
+    if (i < 0) return { view: h };
+    var arg = h.substr(i + 1);
+    try { arg = decodeURIComponent(arg); } catch (e) {}
+    return { view: h.substr(0, i), arg: arg };
   }
   function hashOf(v, a) { return '#' + v + (a != null && a !== '' ? '/' + encodeURIComponent(a) : ''); }
   function curKey() { return location.hash || '#home'; }
+  var NAV_HISTORY = ['#home'], NAV_INDEX = 0, initialHash = curKey();
+  if (initialHash !== '#home') { NAV_HISTORY.push(initialHash); NAV_INDEX = 1; }
+
+  function rememberNavigation(h, replace) {
+    if (replace) {
+      NAV_HISTORY[NAV_INDEX] = h;
+      if (NAV_INDEX > 0 && NAV_HISTORY[NAV_INDEX - 1] === h) {
+        NAV_HISTORY.splice(NAV_INDEX, 1);
+        NAV_INDEX--;
+      }
+      return;
+    }
+    if (NAV_HISTORY[NAV_INDEX] === h) return;
+    NAV_HISTORY.length = NAV_INDEX + 1;
+    NAV_HISTORY.push(h);
+    NAV_INDEX++;
+  }
+  function replaceCurrentHash(h) {
+    rememberNavigation(h, true);
+    if (location.hash === h) route(); else location.replace(h);
+  }
+  function replaceCurrent(view, arg) { replaceCurrentHash(hashOf(view, arg)); }
+  function syncNavigation() {
+    var h = curKey(), i;
+    if (NAV_HISTORY[NAV_INDEX] === h) return;
+    for (i = NAV_INDEX - 1; i >= 0; i--) if (NAV_HISTORY[i] === h) { NAV_INDEX = i; return; }
+    for (i = NAV_INDEX + 1; i < NAV_HISTORY.length; i++) if (NAV_HISTORY[i] === h) { NAV_INDEX = i; return; }
+    NAV_HISTORY.length = NAV_INDEX + 1;
+    NAV_HISTORY.push(h);
+    NAV_INDEX++;
+  }
 
   function go(view, arg) {
     scrollPos[curKey()] = window.pageYOffset;
     var h = hashOf(view, arg);
-    if (location.hash === h) route(); else location.hash = h;
+    if (location.hash === h) route(); else { rememberNavigation(h, false); location.hash = h; }
   }
   var lastShotHash = null, shotBArmed = false;
   function route() {
@@ -1871,13 +1918,18 @@
     var y = scrollPos[curKey()];
     if (y) window.scrollTo(0, y);
   }
-  window.onhashchange = route;
+  window.onhashchange = function () { syncNavigation(); route(); };
 
   function back() {
     if (dialogOpen) { closeDialog(); return; }
     if (parseHash().view === 'home') { closeApp(); return; } // like the original: no confirmation (and no button shortcut)
     sound('back');
-    history.back();
+    if (NAV_INDEX > 0) {
+      var target = NAV_HISTORY[NAV_INDEX - 1];
+      NAV_INDEX--;
+      NAV_HISTORY.length = NAV_INDEX + 1;
+      replaceCurrentHash(target);
+    } else replaceCurrent('home');
   }
 
   // Static labels of the side menu and the top bar.
@@ -1961,10 +2013,122 @@
   if (!WALLET.hist) WALLET.hist = [];
   if (!WALLET.used) WALLET.used = [];
   if (WALLET.card === undefined) WALLET.card = null;
-  var MAX_BAL = 25000; // $250.00, the eShop's limit
+  var MAX_BAL = 10000000; // $100,000.00 USD, simulated balance ceiling
+  WALLET.bal = Math.max(0, Math.min(MAX_BAL, Math.round(WALLET.bal)));
+  var CURRENCIES = [
+    { code: 'USD', name: 'US Dollar', prefix: '$', decimals: 2 },
+    { code: 'MXN', name: 'Mexican Peso', prefix: 'MX$ ', decimals: 2 },
+    { code: 'COP', name: 'Colombian Peso', prefix: 'COP $ ', decimals: 2 },
+    { code: 'EUR', name: 'Euro', prefix: '€', decimals: 2 },
+    { code: 'GBP', name: 'British Pound', prefix: '£', decimals: 2 },
+    { code: 'CAD', name: 'Canadian Dollar', prefix: 'CA$ ', decimals: 2 },
+    { code: 'BRL', name: 'Brazilian Real', prefix: 'R$ ', decimals: 2 },
+    { code: 'JPY', name: 'Japanese Yen', prefix: '¥', decimals: 0 },
+    { code: 'CNY', name: 'Chinese Yuan', prefix: 'CN¥ ', decimals: 2 },
+    { code: 'KRW', name: 'South Korean Won', prefix: '₩', decimals: 0 },
+    { code: 'INR', name: 'Indian Rupee', prefix: '₹', decimals: 2 },
+    { code: 'AUD', name: 'Australian Dollar', prefix: 'A$ ', decimals: 2 },
+    { code: 'CHF', name: 'Swiss Franc', prefix: 'CHF ', decimals: 2 },
+    { code: 'RUB', name: 'Russian Ruble', prefix: '₽', decimals: 2 },
+    { code: 'CLP', name: 'Chilean Peso', prefix: 'CLP$ ', decimals: 0 },
+    { code: 'ARS', name: 'Argentine Peso', prefix: 'AR$ ', decimals: 2 },
+    { code: 'PEN', name: 'Peruvian Sol', prefix: 'S/ ', decimals: 2 },
+    { code: 'CRC', name: 'Costa Rican Colon', prefix: '₡', decimals: 2 },
+    { code: 'SEK', name: 'Swedish Krona', prefix: '', suffix: ' kr', decimals: 2 },
+    { code: 'NOK', name: 'Norwegian Krone', prefix: '', suffix: ' kr', decimals: 2 },
+    { code: 'DKK', name: 'Danish Krone', prefix: '', suffix: ' kr', decimals: 2 },
+    { code: 'PLN', name: 'Polish Zloty', prefix: '', suffix: ' zł', decimals: 2 },
+    { code: 'TRY', name: 'Turkish Lira', prefix: '₺', decimals: 2 },
+    { code: 'NZD', name: 'New Zealand Dollar', prefix: 'NZ$ ', decimals: 2 },
+    { code: 'HKD', name: 'Hong Kong Dollar', prefix: 'HK$ ', decimals: 2 },
+    { code: 'SGD', name: 'Singapore Dollar', prefix: 'S$ ', decimals: 2 },
+    { code: 'TWD', name: 'New Taiwan Dollar', prefix: 'NT$ ', decimals: 2 },
+    { code: 'IDR', name: 'Indonesian Rupiah', prefix: 'Rp ', decimals: 0 },
+    { code: 'PHP', name: 'Philippine Peso', prefix: '₱', decimals: 2 },
+    { code: 'THB', name: 'Thai Baht', prefix: '฿', decimals: 2 },
+    { code: 'VND', name: 'Vietnamese Dong', prefix: '', suffix: ' ₫', decimals: 0 },
+    { code: 'ZAR', name: 'South African Rand', prefix: 'R ', decimals: 2 },
+    { code: 'AED', name: 'UAE Dirham', prefix: 'AED ', decimals: 2 },
+    { code: 'SAR', name: 'Saudi Riyal', prefix: 'SAR ', decimals: 2 },
+    { code: 'ILS', name: 'Israeli New Shekel', prefix: '₪', decimals: 2 },
+    { code: 'CZK', name: 'Czech Koruna', prefix: '', suffix: ' Kč', decimals: 2 },
+    { code: 'HUF', name: 'Hungarian Forint', prefix: '', suffix: ' Ft', decimals: 0 },
+    { code: 'MYR', name: 'Malaysian Ringgit', prefix: 'RM ', decimals: 2 }
+  ];
+  var CURRENCY = load('currency', 'USD');
+  if (!CURRENCIES.some(function (c) { return c.code === CURRENCY; })) CURRENCY = 'USD';
+  var FX_CACHE = load('currency_rates', null), FX_REQUEST = false, FX_XHR = null, FX_TOKEN = 0;
+  if (!FX_CACHE || !FX_CACHE.rates || typeof FX_CACHE.rates !== 'object') FX_CACHE = null;
   var CC_PENDING = null, CC_BUSY = false;
   var CC_TYPES = [['visa', 'Visa'], ['mc', 'MasterCard'], ['amex', 'American Express'], ['disc', 'Discover'], ['jcb', 'JCB']];
-  function money(c) { return '$' + (c / 100).toFixed(2); }
+  function currencyOption(code) {
+    for (var i = 0; i < CURRENCIES.length; i++) if (CURRENCIES[i].code === code) return CURRENCIES[i];
+    return CURRENCIES[0];
+  }
+  function currencyRate(code) {
+    if (code === 'USD') return 1;
+    var n = FX_CACHE && FX_CACHE.rates ? Number(FX_CACHE.rates[code]) : 0;
+    return n > 0 && isFinite(n) ? n : 0;
+  }
+  function formatCurrency(cents, code) {
+    var opt = currencyOption(code || CURRENCY), rate = currencyRate(opt.code);
+    if (!rate) return null;
+    var value = Math.abs(cents / 100 * rate), digits = opt.decimals, fixed = value.toFixed(digits).split('.');
+    fixed[0] = fixed[0].replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+    var number = fixed[0] + (digits ? '.' + fixed[1] : '');
+    return (cents < 0 ? '-' : '') + (opt.prefix || '') + number + (opt.suffix || '');
+  }
+  function money(c) { return formatCurrency(c, CURRENCY) || formatCurrency(c, 'USD'); }
+  function refreshExchangeRates(force) {
+    if (FX_REQUEST) return;
+    var now = new Date().getTime(), fetched = FX_CACHE ? Number(FX_CACHE.fetched) || 0 : 0;
+    if (!force && fetched && now - fetched < 24 * 60 * 60 * 1000) return;
+    if (!force && now < (Number(load('currency_retry_at', 0)) || 0)) return;
+    FX_REQUEST = true;
+    var token = ++FX_TOKEN;
+    function failed() {
+      if (token !== FX_TOKEN || !FX_REQUEST) return;
+      FX_REQUEST = false;
+      FX_XHR = null;
+      save('currency_retry_at', new Date().getTime() + 30 * 60 * 1000);
+      if (!dialogOpen) route();
+    }
+    function received(j) {
+      if (token !== FX_TOKEN || !FX_REQUEST) return;
+      if (!j || j.result !== 'success' || j.base_code !== 'USD' || !j.rates) { failed(); return; }
+      var rates = { USD: 1 };
+      for (var i = 0; i < CURRENCIES.length; i++) {
+        var code = CURRENCIES[i].code, rate = Number(j.rates[code]);
+        if (rate > 0 && isFinite(rate)) rates[code] = rate;
+      }
+      if (Object.keys(rates).length < 2) { failed(); return; }
+      FX_CACHE = { rates: rates, updated: String(j.time_last_update_utc || ''), fetched: new Date().getTime() };
+      save('currency_rates', FX_CACHE);
+      save('currency_retry_at', 0);
+      FX_REQUEST = false;
+      FX_XHR = null;
+      setBalance();
+      if (!dialogOpen) route();
+    }
+    if (PLUG) {
+      api('/exchange-rates', received, 30000, LOCAL);
+      return;
+    }
+    var x = new XMLHttpRequest();
+    FX_XHR = x;
+    var timer = setTimeout(function () { if (token === FX_TOKEN && FX_REQUEST) { try { x.abort(); } catch (e) {} failed(); } }, 12000);
+    x.onreadystatechange = function () {
+      if (x.readyState !== 4) return;
+      clearTimeout(timer);
+      if (x.status !== 200) { failed(); return; }
+      var j = null;
+      try { j = JSON.parse(x.responseText); } catch (e) {}
+      received(j);
+    };
+    x.onerror = function () { clearTimeout(timer); failed(); };
+    try { x.open('GET', 'https://open.er-api.com/v6/latest/USD', true); x.send(null); }
+    catch (e) { clearTimeout(timer); failed(); }
+  }
   function ccName(t) { for (var i = 0; i < CC_TYPES.length; i++) if (CC_TYPES[i][0] === t) return CC_TYPES[i][1]; return t; }
   function ccLabel(c) { return c ? ccName(c.type) + ' ****' + c.last4 : ''; }
   function setBalance() {
@@ -1997,7 +2161,7 @@
   function acquiredDialog(id) {
     sound('ok');
     dialog(T('acq_done', '<b>' + esc(byId[id].name) + '</b>'), [
-      { label: T('dl_later'), fn: function () { history.back(); } },
+      { label: T('dl_later'), fn: function () { back(); } },
       { label: T('dl_now'), primary: true, fn: function () { startDownload(id); } }]);
   }
   function buy(id) {
@@ -2179,7 +2343,7 @@
       CC_PENDING = null;
       sound('ok');
       dialog(esc(T('funds_done', money(amt))) + '<br>' + esc(T('bal_now')) + ' <b>' + esc(money(WALLET.bal)) + '</b>',
-        [{ label: T('ok'), primary: true, fn: function () { location.replace(hashOf('funds')); } }]);
+        [{ label: T('ok'), primary: true, fn: function () { replaceCurrent('funds'); } }]);
     }, 1500);
   }
 
@@ -2381,7 +2545,7 @@
       RVF = null;
       loadRates();
       sound('ok');
-      dialog(esc(T(del ? 'rv_deleted' : 'rv_thanks')), [{ label: T('ok'), primary: true, fn: function () { history.back(); } }]);
+      dialog(esc(T(del ? 'rv_deleted' : 'rv_thanks')), [{ label: T('ok'), primary: true, fn: function () { back(); } }]);
     }, revGlobal(id));
   }
 
@@ -2407,7 +2571,7 @@
       case 'mymenu': case 'downloads': case 'activity': case 'settings': case 'news': case 'code':
         sound('decide'); go(act); break;
       case 'charts':
-        if (arg && parseHash().view === 'charts') { sound('tab'); location.replace(hashOf('charts', arg)); }
+        if (arg && parseHash().view === 'charts') { sound('tab'); replaceCurrent('charts', arg); }
         else { sound('decide'); go('charts', arg); }
         break;
       case 'search': sound('decide'); go('search', ''); break;
@@ -2415,7 +2579,7 @@
       case 'cat': sound('decide'); go('list', 'cat:' + arg); break;
       case 'list':
         sound(parseHash().view === 'list' ? 'tab' : 'decide');
-        if (parseHash().view === 'list') location.replace(hashOf('list', arg)); else go('list', arg);
+        if (parseHash().view === 'list') replaceCurrent('list', arg); else go('list', arg);
         break;
       case 'newsopen':
         var nw = (data.news || [])[parseInt(arg, 10)];
@@ -2428,7 +2592,7 @@
         sound('decide');
         break;
       case 'game': sound('banner'); go('game', arg); break;
-      case 'tab': sound('tab'); location.replace(hashOf('downloads', arg)); break;
+      case 'tab': sound('tab'); replaceCurrent('downloads', arg); break;
       case 'balance': case 'funds': sound('decide'); go('funds'); break;
       case 'prepaid': sound('decide'); go('code'); break;
       case 'ccard': sound('decide'); go('ccamt'); break;
@@ -2445,7 +2609,7 @@
       case 'ccdo': ccDo(arg); break;
       case 'ccdel':
         dialog(esc(T('cc_del_q')), [{ label: T('cancel') }, { label: T('cc_delete'), primary: true, fn: function () {
-          WALLET.card = null; saveWallet(); route(); } }]);
+          WALLET.card = null; saveWallet(); replaceCurrent('funds'); } }]);
         break;
       case 'rvwrite':
         if (!canRate(arg)) { sound('error'); dialog(esc(T('rv_need_dl')), [{ label: T('ok'), primary: true }]); break; }
@@ -2519,7 +2683,7 @@
         break;
       case 'dlnow': startDownload(arg); break;
       case 'shot': sound('banner'); go('shot', arg); break;
-      case 'shotgo': sound('cursor'); location.replace(hashOf('shot', arg)); break;
+      case 'shotgo': sound('cursor'); replaceCurrent('shot', arg); break;
       case 'dlremove': removeDownload(arg); break;
       case 'queue': sound('decide'); go('queue'); break;
       case 'cancel-current': cancelCurrentDownload(); break;
@@ -2599,6 +2763,16 @@
     var sels = document.getElementsByTagName('select');
     for (var si = 0; si < sels.length; si++) {
       sels[si].onchange = function () {
+        if (this.getAttribute('data-act') === 'currency') {
+          var code = this.value;
+          CURRENCY = code;
+          save('currency', CURRENCY);
+          setBalance();
+          sound('decide');
+          if (CURRENCY !== 'USD' && !currencyRate(CURRENCY)) refreshExchangeRates(true);
+          route();
+          return;
+        }
         var v = this.getAttribute('data-view');
         if (!v) {
           var tx = this.parentNode && this.parentNode.getElementsByTagName('span')[0];
@@ -2607,7 +2781,7 @@
           return;
         }
         sound('decide');
-        location.replace(hashOf(v, this.value));
+        replaceCurrent(v, this.value);
       };
     }
     var s = $('search-in');
@@ -2707,7 +2881,7 @@
         var sp = String(parseHash().arg || '').split('|'), sn = (parseInt(sp[1], 10) || 0) + (k === 39 ? 1 : -1), si = byId[sp[0]];
         if (!si || !si.screens || sn < 0 || sn >= si.screens.length) return false;
         shotKeepHidden = true;
-        location.replace(hashOf('shot', sp[0] + '|' + sn));
+        replaceCurrent('shot', sp[0] + '|' + sn);
         sound('cursor');
         return false;
       }
@@ -2730,7 +2904,7 @@
         if (hidden && !shotBArmed) { shotBArmed = true; return false; }
         shotBArmed = true;
         sound('back');
-        history.back();
+        back();
         return false;
       }
       return true; // A and the rest keep working (Close, arrows)
@@ -2934,6 +3108,15 @@
       tries++;
       findPlugin(function (j) {
         PLUG = j && j.v ? j : null;
+        if (PLUG && (!FX_CACHE || new Date().getTime() - (Number(FX_CACHE.fetched) || 0) >= 24 * 60 * 60 * 1000)) {
+          if (FX_XHR) {
+            FX_TOKEN++;
+            FX_REQUEST = false;
+            try { FX_XHR.abort(); } catch (fxAbort) {}
+            FX_XHR = null;
+          }
+          refreshExchangeRates(true);
+        }
         if (PLUG) route(); // Re-check the maintenance exception once the console account is known.
         var langSynced = false;
         if (PLUG && PLUG.lang && hasLang(PLUG.lang)) {
@@ -3020,4 +3203,5 @@
     catch (e) { report('catalog-request:' + e); finish(null, 'request'); }
   }
   loadCatalog(0);
+  refreshExchangeRates();
 })();

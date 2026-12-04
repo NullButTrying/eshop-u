@@ -54,6 +54,8 @@ For program artwork, the portal recommends a **512×512 square icon** or a **512
 
 The storefront also supports dark mode and the orange, blue, green, Pretendo purple and Protarium red accent themes. Users can choose these in **Settings**.
 
+The simulated balance is limited to **$100,000 USD**. In **Settings → Currency**, each console can choose a display currency; program prices and balances are converted from USD and the choice is saved on that console. Exchange rates are refreshed daily when online and cached locally. Catalog prices remain denominated in USD, and no real payment is made.
+
 ## Plugin updates
 
 The console can check for the latest stable release of eShop-U from GitHub through the store server. When an update is available, download it from the store's settings; the plugin stages the file and applies it after the eShop applet closes. Restart the console to load the new plugin. The server needs outbound internet access to GitHub for this feature.

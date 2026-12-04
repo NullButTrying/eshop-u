@@ -211,14 +211,14 @@ static const char *const STRINGS[STR_COUNT][LANG_COUNT] = {
         "閉じる時にインストール済みソフトを再読み込み"
     },
     [STR_CFG_FOOTER] = {
-        "eShop-U v1.4.2 - más opciones en la tienda: Configuración",
-        "eShop-U v1.4.2 - more options in the store: Settings",
-        "eShop-U v1.4.2 - plus d'options dans la boutique : Paramètres",
-        "eShop-U v1.4.2 - mehr Optionen im Shop: Einstellungen",
-        "eShop-U v1.4.2 - altre opzioni nel negozio: Impostazioni",
-        "eShop-U v1.4.2 - mais opções na loja: Configurações",
-        "eShop-U v1.4.2 - meer opties in de winkel: Instellingen",
-        "eShop-U v1.4.2 - その他の設定はショップ内の「設定」へ"
+        "eShop-U v1.4.3 - más opciones en la tienda: Configuración",
+        "eShop-U v1.4.3 - more options in the store: Settings",
+        "eShop-U v1.4.3 - plus d'options dans la boutique : Paramètres",
+        "eShop-U v1.4.3 - mehr Optionen im Shop: Einstellungen",
+        "eShop-U v1.4.3 - altre opzioni nel negozio: Impostazioni",
+        "eShop-U v1.4.3 - mais opções na loja: Configurações",
+        "eShop-U v1.4.3 - meer opties in de winkel: Instellingen",
+        "eShop-U v1.4.3 - その他の設定はショップ内の「設定」へ"
     },
     [STR_NOTE_ASSETS_READY] = {
         "eShop-U: aspecto original de la eShop listo",

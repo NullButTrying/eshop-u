@@ -1,5 +1,13 @@
 # Release notes
 
+## 1.4.3
+
+- Fixed currency selection on Wii U by fetching and caching daily exchange rates through the plugin; saved currency choices now apply to balances and program prices after reopening the store.
+- Matched the currency picker to the category drop-down style and dark theme.
+- Joined the Charts title, chart type, and category filter in a Wii U-style header that scrolls away with the page.
+- Raised the simulated balance ceiling to $100,000 USD and return to Balance after deleting a saved card.
+- Improved Back navigation across the store's pages.
+
 ## 1.4.2
 
 - Added a plugin updater that checks the latest stable GitHub release, verifies the downloaded file, stages it safely, and asks for a console restart to load it.

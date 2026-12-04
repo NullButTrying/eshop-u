@@ -590,7 +590,7 @@ static void handle_ping(int c) {
         sd_end(s_srvSd);
     }
     snprintf(j, sizeof(j),
-             "{\"v\":\"1.4.2\",\"server\":\"%s\",\"port\":%d,\"user\":\"%s\",\"proxy\":%d,\"sd\":%d,\"mount\":%d,\"mocha\":%d,\"bgm\":\"%s\",\"lang\":\"%s\",\"clang\":\"%s\",\"season\":\"%s\",\"music\":[%s],\"nmusic\":%d,\"dl\":%d,\"assets\":%d}",
+             "{\"v\":\"1.4.3\",\"server\":\"%s\",\"port\":%d,\"user\":\"%s\",\"proxy\":%d,\"sd\":%d,\"mount\":%d,\"mocha\":%d,\"bgm\":\"%s\",\"lang\":\"%s\",\"clang\":\"%s\",\"season\":\"%s\",\"music\":[%s],\"nmusic\":%d,\"dl\":%d,\"assets\":%d}",
              g_cfg.host, g_cfg.port, s_user, s_proxy ? 1 : 0, sd ? 1 : 0, g_sd_mount_status, g_sd_mocha_status, g_cfg.bgm,
              lang_code(current_lang_idx()), console_lang_cached(), season_now(), music, count, s_dlState, assets_count());
     reply_json(c, j);
@@ -1380,6 +1380,10 @@ static char s_req[NSLOTS][4096];
 static char s_raw[NSLOTS][4096];
 static OSMutex s_apiMutex;   // plugin endpoints share static buffers: one at a time
 static OSMutex s_upMutex;    // upstream address cache
+static uint8_t s_fxBuf[0x10000] __attribute__((aligned(0x40)));
+static int s_fxLen = 0;
+static OSTime s_fxAt = 0, s_fxStart = 0;
+static uint32_t s_fxInstance = 0;
 static OSThread s_wThread[NSLOTS] __attribute__((aligned(16)));
 static uint8_t s_wStack[NSLOTS][0x6000] __attribute__((aligned(16)));
 static struct sockaddr_in s_up;
@@ -1387,6 +1391,34 @@ static bool s_upOk = false;
 static int s_proxied = 0;
 
 static bool wait_readable(int s, int ms, int gen = 0); // defined with the server threads
+
+static bool fx_keep() {
+    return !s_closing && s_fxInstance == g_es_instance &&
+           OSTicksToMilliseconds(OSGetTime() - s_fxStart) < 25000;
+}
+
+// The Wii U browser cannot reliably negotiate modern public HTTPS sites. Fetch exchange rates
+// from the plugin's network thread and keep them in memory for a day; stale rates remain usable
+// if the console temporarily loses its Internet connection.
+static void handle_exchange_rates(int c) {
+    const OSTime day = OSMillisecondsToTicks(24u * 60u * 60u * 1000u);
+    OSTime now = OSGetTime();
+    if (s_fxLen > 0 && s_fxAt && now - s_fxAt < day) {
+        reply(c, 200, "application/json", s_fxBuf, s_fxLen);
+        return;
+    }
+    s_fxStart = now;
+    s_fxInstance = g_es_instance;
+    int detail = 0;
+    int len = https_get("open.er-api.com", "/v6/latest/USD", s_fxBuf, sizeof(s_fxBuf) - 1, &detail, fx_keep);
+    if (len > 0 && len < (int) sizeof(s_fxBuf)) s_fxBuf[len] = 0;
+    if (len > 0 && detail == 200 && s_fxBuf[0] == '{' && strstr((char *) s_fxBuf, "\"rates\"")) {
+        s_fxLen = len;
+        s_fxAt = OSGetTime();
+    }
+    if (s_fxLen > 0) reply(c, 200, "application/json", s_fxBuf, s_fxLen);
+    else reply(c, 502, "application/json", "{\"result\":\"error\"}", 18);
+}
 
 // Resolves host (IP or name) without holding any lock.
 static bool resolve(const char *host, int port, struct sockaddr_in *out) {
@@ -1659,7 +1691,8 @@ static void handle(int c, int w) {
     if (strncmp(path, "/grev/", 6) == 0) { handle_grev(c, path + 6, q); return; } // own thread, no lock
     OSLockMutex(&s_apiMutex);
 
-    if (strcmp(path, "/ping") == 0) handle_ping(c);
+    if (strcmp(path, "/exchange-rates") == 0) handle_exchange_rates(c);
+    else if (strcmp(path, "/ping") == 0) handle_ping(c);
     else if (strcmp(path, "/mii.bmp") == 0) handle_mii(c);
     else if (strcmp(path, "/bgm") == 0) handle_bgm(c, q);
     else if (strcmp(path, "/lang") == 0) handle_lang(c, q);
