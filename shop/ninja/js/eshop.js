@@ -8,7 +8,7 @@
  * Catalog: catalog.json (this store) + the Homebrew App Store list (hb-app.store), read through /__hbas__/.
  */
 (function () {
-  var VERSION = '1.4.3';
+  var VERSION = '1.4.4';
 
   // ------------------------------------------------------------------ utils
   function $(id) { return document.getElementById(id); }
@@ -1694,6 +1694,9 @@
   }
 
   views.settings = function () {
+    // Fetch exchange rates only after the user opens Settings. Avoid extra TLS and network work
+    // while the Wii U applet is still loading its catalog and artwork.
+    refreshExchangeRates(false);
     var h = crumb(T('settings_btn')), i;
     h += '<div class="group-title">' + esc(T('language')) + '</div><div class="lang-grid">';
     for (i = 0; i < LANGS.length; i++) h += link('lang-btn raised' + (i === LANG ? ' sel' : ''), 'lang', LANGS[i].id, esc(LANGS[i].name) + (i === LANG ? '<span class="tick ico-check"></span>' : ''));
@@ -3108,15 +3111,6 @@
       tries++;
       findPlugin(function (j) {
         PLUG = j && j.v ? j : null;
-        if (PLUG && (!FX_CACHE || new Date().getTime() - (Number(FX_CACHE.fetched) || 0) >= 24 * 60 * 60 * 1000)) {
-          if (FX_XHR) {
-            FX_TOKEN++;
-            FX_REQUEST = false;
-            try { FX_XHR.abort(); } catch (fxAbort) {}
-            FX_XHR = null;
-          }
-          refreshExchangeRates(true);
-        }
         if (PLUG) route(); // Re-check the maintenance exception once the console account is known.
         var langSynced = false;
         if (PLUG && PLUG.lang && hasLang(PLUG.lang)) {
@@ -3203,5 +3197,4 @@
     catch (e) { report('catalog-request:' + e); finish(null, 'request'); }
   }
   loadCatalog(0);
-  refreshExchangeRates();
 })();

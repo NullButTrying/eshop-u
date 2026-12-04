@@ -55,7 +55,7 @@
 
 WUPS_PLUGIN_NAME("eShop-U");
 WUPS_PLUGIN_DESCRIPTION("Native eShop applet with custom content");
-WUPS_PLUGIN_VERSION("v1.4.3");
+WUPS_PLUGIN_VERSION("v1.4.4");
 WUPS_PLUGIN_AUTHOR("eithancrea");
 WUPS_PLUGIN_LICENSE("MIT");
 
@@ -626,7 +626,7 @@ static void after_open(const char *path) {
         g_setup_inst = g_es_instance;
         g_scanning = true;
         diag_reset();
-        diag("eShop opened (eShop-U v1.4.3) via %s, instance %u", fresh ? "cached original URL" : "initial.oma",
+        diag("eShop opened (eShop-U v1.4.4) via %s, instance %u", fresh ? "cached original URL" : "initial.oma",
              (unsigned) g_es_instance);
         diag("config read in menu: %s | server=%s | bgm=%s | SD music=%s | applet stream=%s",
              g_ini_inproc == 1 ? "yes" : "no", g_cfg.host, g_cfg.bgm, g_bgm_sdrel[0] ? g_bgm_sdrel : "-",
@@ -872,7 +872,7 @@ static void cfg_close() {
 }
 
 INITIALIZE_PLUGIN() {
-    log_line("==== eShop-U v1.4.3 loaded ====");
+    log_line("==== eShop-U v1.4.4 loaded ====");
     load_config();
     NotificationModule_InitLibrary();
     WUPSConfigAPIOptionsV1 opts = {.name = "eShop-U"};

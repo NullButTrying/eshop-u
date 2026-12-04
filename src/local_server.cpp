@@ -590,7 +590,7 @@ static void handle_ping(int c) {
         sd_end(s_srvSd);
     }
     snprintf(j, sizeof(j),
-             "{\"v\":\"1.4.3\",\"server\":\"%s\",\"port\":%d,\"user\":\"%s\",\"proxy\":%d,\"sd\":%d,\"mount\":%d,\"mocha\":%d,\"bgm\":\"%s\",\"lang\":\"%s\",\"clang\":\"%s\",\"season\":\"%s\",\"music\":[%s],\"nmusic\":%d,\"dl\":%d,\"assets\":%d}",
+             "{\"v\":\"1.4.4\",\"server\":\"%s\",\"port\":%d,\"user\":\"%s\",\"proxy\":%d,\"sd\":%d,\"mount\":%d,\"mocha\":%d,\"bgm\":\"%s\",\"lang\":\"%s\",\"clang\":\"%s\",\"season\":\"%s\",\"music\":[%s],\"nmusic\":%d,\"dl\":%d,\"assets\":%d}",
              g_cfg.host, g_cfg.port, s_user, s_proxy ? 1 : 0, sd ? 1 : 0, g_sd_mount_status, g_sd_mocha_status, g_cfg.bgm,
              lang_code(current_lang_idx()), console_lang_cached(), season_now(), music, count, s_dlState, assets_count());
     reply_json(c, j);
@@ -1380,7 +1380,8 @@ static char s_req[NSLOTS][4096];
 static char s_raw[NSLOTS][4096];
 static OSMutex s_apiMutex;   // plugin endpoints share static buffers: one at a time
 static OSMutex s_upMutex;    // upstream address cache
-static uint8_t s_fxBuf[0x10000] __attribute__((aligned(0x40)));
+// The provider's rates JSON is only a few KiB; keep this cache small for the Wii U plugin heap.
+static uint8_t s_fxBuf[0x4000] __attribute__((aligned(0x40)));
 static int s_fxLen = 0;
 static OSTime s_fxAt = 0, s_fxStart = 0;
 static uint32_t s_fxInstance = 0;

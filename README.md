@@ -45,7 +45,7 @@ Photos of eShop-U running on a Wii U GamePad.
 - **Default store** at `http://eshop-u.surge.sh`, ready with no setup, plus global apps and news for every user.
 - **Your own server** with an **admin portal**: users, blocks, apps, news, reviews, and a store notice.
 
-Current plugin release: **1.4.3**. See [the release notes](CHANGELOG.md) for changes in this version.
+Current plugin release: **1.4.4**. See [the release notes](CHANGELOG.md) for changes in this version.
 
 ## Requirements
 

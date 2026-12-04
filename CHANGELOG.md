@@ -1,5 +1,10 @@
 # Release notes
 
+## 1.4.4
+
+- Prevented exchange-rate requests from running during storefront startup, reducing TLS and network work while the Wii U applet loads.
+- Reduced the exchange-rate response buffer to match the provider's small JSON response and lower plugin memory use.
+
 ## 1.4.3
 
 - Fixed currency selection on Wii U by fetching and caching daily exchange rates through the plugin; saved currency choices now apply to balances and program prices after reopening the store.
