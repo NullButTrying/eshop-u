@@ -22,6 +22,7 @@
  */
 
 #include "config.h"
+#include "i18n.h"
 #include "local_server.h"
 #include "news_watch.h"
 #include "assets.h"
@@ -54,7 +55,7 @@
 
 WUPS_PLUGIN_NAME("eShop-U");
 WUPS_PLUGIN_DESCRIPTION("Native eShop applet with custom content");
-WUPS_PLUGIN_VERSION("v1.4.1");
+WUPS_PLUGIN_VERSION("v1.4.2");
 WUPS_PLUGIN_AUTHOR("eithancrea");
 WUPS_PLUGIN_LICENSE("MIT");
 
@@ -141,20 +142,22 @@ static void log_line(const char *fmt, ...) {
 // Ini
 // ---------------------------------------------------------------------------
 static const char DEFAULT_INI[] =
-        "# eShop-U - configuracion\n"
-        "# IP o nombre del servidor de la tienda (PC local o dominio publico)\n"
+        "# eShop-U configuration\n"
+        "# Store server IP address or hostname (local PC or public domain)\n"
         "server=" GLOBAL_HOST "\n"
-        "# Puerto HTTP del servidor (80 recomendado)\n"
+        "# Server HTTP port (80 recommended)\n"
         "port=80\n"
-        "# 1 = activo, 0 = no tocar la eShop\n"
+        "# 1 = enabled, 0 = leave the eShop unchanged\n"
         "enabled=1\n"
-        "# 1 = reemplazar tambien la eShop real de Nintendo (cuando Inkay/Pretendo esta apagado)\n"
+        "# 1 = also replace Nintendo's original eShop page (when Inkay/Pretendo is disabled)\n"
         "override_nintendo=0\n"
-        "# Musica de fondo: auto (por temporada, archivos en wiiu/eshop-u/music), BGM_WOOD_MAIN,\n"
-        "# BGM_WOOD_SETTING, BGM_WOOD_BOOT_0 o sd:<nombre> (wiiu/eshop-u/music/<nombre>.bfstm)\n"
+        "# Background music: auto (seasonal files in wiiu/eshop-u/music), BGM_WOOD_MAIN,\n"
+        "# BGM_WOOD_SETTING, BGM_WOOD_BOOT_0, or sd:<name> (wiiu/eshop-u/music/<name>.bfstm)\n"
         "bgm=auto\n"
-        "# 1 = descargar las imagenes originales de la eShop la primera vez (uso personal), 0 = no\n"
-        "assets=1\n";
+        "# 1 = download the original eShop images once (personal use), 0 = disabled\n"
+        "assets=1\n"
+        "# Language: es, en, fr, de, it, pt, nl, ja\n"
+        "lang=en\n";
 
 static char *trim(char *s) {
     while (*s == ' ' || *s == '\t') s++;
@@ -173,8 +176,9 @@ bool bgm_value_ok(const char *v) {
     size_t len    = strlen(n);
     if (len == 0 || len > 32) return false;
     for (size_t i = 0; i < len; i++) {
-        char c = n[i];
-        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-')) return false;
+        unsigned char c = (unsigned char) n[i];
+        if (c < 0x20 || c == 0x7F || c == '/' || c == '\\' || c == ':' || c == '"' || c == '?' ||
+            c == '*' || c == '<' || c == '>' || c == '|') return false;
     }
     return true;
 }
@@ -210,6 +214,10 @@ bool parse_config_text(const char *text, Config &cfg) {
             cfg.assets = atoi(val) != 0;
         } else if (strcmp(key, "bgm") == 0 && bgm_value_ok(val)) {
             snprintf(cfg.bgm, sizeof(cfg.bgm), "%s", val);
+        } else if (strcmp(key, "lang") == 0 && lang_valid(val)) {
+            snprintf(cfg.lang, sizeof(cfg.lang), "%s", val);
+        } else if (strcmp(key, "lang_ver") == 0) {
+            snprintf(cfg.lang_ver, sizeof(cfg.lang_ver), "%s", val);
         }
     }
     return true;
@@ -242,6 +250,55 @@ int ini_set(const char *in, const char *key, const char *value, char *out, int o
         if (w < 0 || used + w >= outSize) return -1;
         used += w;
     }
+    return used;
+}
+
+// Translate the plugin's known legacy Spanish comments in place while keeping user settings
+// and any custom comments intact. The migration is idempotent and runs when the config is read.
+static int englishize_ini_comments(const char *in, char *out, int outSize) {
+    static const char *const oldText[] = {
+        "# eShop-U - configuracion", "# IP o nombre del servidor de la tienda (PC local o dominio publico)",
+        "# Puerto HTTP del servidor (80 recomendado)", "# 1 = activo, 0 = no tocar la eShop",
+        "# 1 = reemplazar tambien la eShop real de Nintendo (cuando Inkay/Pretendo esta apagado)",
+        "# Musica de fondo: auto (por temporada, archivos en wiiu/eshop-u/music), BGM_WOOD_MAIN,",
+        "# BGM_WOOD_SETTING, BGM_WOOD_BOOT_0 o sd:<nombre> (wiiu/eshop-u/music/<nombre>.bfstm)",
+        "# 1 = descargar las imagenes originales de la eShop la primera vez (uso personal), 0 = no",
+        "# Idioma / Language: es, en, fr, de, it, pt, nl, ja",
+        "# Musica de fondo: BGM_WOOD_MAIN, BGM_WOOD_SETTING o BGM_WOOD_BOOT_0",
+    };
+    static const char *const newText[] = {
+        "# eShop-U configuration", "# Store server IP address or hostname (local PC or public domain)",
+        "# Server HTTP port (80 recommended)", "# 1 = enabled, 0 = leave the eShop unchanged",
+        "# 1 = also replace Nintendo's original eShop page (when Inkay/Pretendo is disabled)",
+        "# Background music: auto (seasonal files in wiiu/eshop-u/music), BGM_WOOD_MAIN,",
+        "# BGM_WOOD_SETTING, BGM_WOOD_BOOT_0, or sd:<name> (wiiu/eshop-u/music/<name>.bfstm)",
+        "# 1 = download the original eShop images once (personal use), 0 = disabled",
+        "# Language: es, en, fr, de, it, pt, nl, ja",
+        "# Background music: BGM_WOOD_MAIN, BGM_WOOD_SETTING, or BGM_WOOD_BOOT_0",
+    };
+    int used = 0;
+    const char *p = in;
+    while (*p) {
+        size_t n = strcspn(p, "\n");
+        size_t len = n;
+        if (len && p[len - 1] == '\r') len--;
+        const char *line = p;
+        size_t outLen = len;
+        for (size_t i = 0; i < sizeof(oldText) / sizeof(oldText[0]); i++) {
+            if (strlen(oldText[i]) == len && memcmp(p, oldText[i], len) == 0) {
+                line = newText[i];
+                outLen = strlen(newText[i]);
+                break;
+            }
+        }
+        if (used + (int) outLen + 2 > outSize) return -1;
+        memcpy(out + used, line, outLen);
+        used += (int) outLen;
+        out[used++] = '\n';
+        p += n;
+        if (*p == '\n') p++;
+    }
+    out[used] = '\0';
     return used;
 }
 
@@ -294,29 +351,55 @@ static bool apply_config(const Config &cfg) {
 
 // Plugin context (Wii U Menu etc.): wut devoptab works here.
 static void load_config() {
-    static char text[0x1000];
+    static char text[0x1000], outA[0x1100], outB[0x1100];
+    const char *consoleLang = detect_console_lang();
     Config cfg;
     FILE *f = fopen(CONFIG_PATH, "r");
     if (!f) {
+        parse_config_text(DEFAULT_INI, cfg);
+        snprintf(cfg.lang, sizeof(cfg.lang), "%s", consoleLang);
+        snprintf(cfg.lang_ver, sizeof(cfg.lang_ver), "%s", LANG_MIGRATION_VER);
+        int m = ini_set(DEFAULT_INI, "lang", cfg.lang, outA, sizeof(outA));
+        if (m > 0) m = ini_set(outA, "lang_ver", cfg.lang_ver, outB, sizeof(outB));
         f = fopen(CONFIG_PATH, "w");
         if (f) {
-            fputs(DEFAULT_INI, f);
+            if (m > 0) fwrite(outB, 1, (size_t) m, f);
+            else fputs(DEFAULT_INI, f);
             fclose(f);
         }
-        log_line("Config: %s no existia, creado con valores por defecto", CONFIG_PATH);
-        parse_config_text(DEFAULT_INI, cfg);
+        log_line("Config: created %s (language=%s, console=%s)", CONFIG_PATH, cfg.lang, consoleLang);
     } else {
         size_t n = fread(text, 1, sizeof(text) - 1, f);
         text[n]  = '\0';
         fclose(f);
+        int en = englishize_ini_comments(text, outA, sizeof(outA));
+        if (en > 0 && ((size_t) en != n || memcmp(text, outA, (size_t) en) != 0)) {
+            memcpy(text, outA, (size_t) en + 1);
+            f = fopen(CONFIG_PATH, "w");
+            if (f) { fwrite(text, 1, (size_t) en, f); fclose(f); }
+            log_line("Config: translated legacy comments to English");
+        }
         parse_config_text(text, cfg);
+        // One-time migration for users upgrading from previous versions (only for v1.4.2).
+        if (strcmp(cfg.lang_ver, LANG_MIGRATION_VER) != 0) {
+            snprintf(cfg.lang, sizeof(cfg.lang), "%s", consoleLang);
+            snprintf(cfg.lang_ver, sizeof(cfg.lang_ver), "%s", LANG_MIGRATION_VER);
+            int m = ini_set(text, "lang", cfg.lang, outA, sizeof(outA));
+            if (m > 0) m = ini_set(outA, "lang_ver", cfg.lang_ver, outB, sizeof(outB));
+            if (m > 0 && (f = fopen(CONFIG_PATH, "w")) != nullptr) {
+                fwrite(outB, 1, (size_t) m, f);
+                fclose(f);
+            }
+            log_line("Config: v%s language migration -> lang=%s (console=%s)", LANG_MIGRATION_VER, cfg.lang, consoleLang);
+        }
     }
     if (!apply_config(cfg)) {
-        log_line("Config ERROR: el servidor '%s' es demasiado largo para la URL (max %u caracteres en total). Plugin inactivo.",
+        log_line("Config ERROR: server '%s' makes the URL too long (maximum %u characters). Plugin disabled.",
                  cfg.host, (unsigned) (URL_SIZE - 1));
         return;
     }
-    log_line("Config: enabled=%d override_nintendo=%d url=%s bgm=%s", g_cfg.enabled, g_cfg.override_nintendo, g_url_new, g_cfg.bgm);
+    log_line("Config: enabled=%d override_nintendo=%d url=%s bgm=%s lang=%s", g_cfg.enabled, g_cfg.override_nintendo, g_url_new,
+             g_cfg.bgm, g_cfg.lang);
 }
 
 // Wii U Menu (plugin context, devoptab works): read the ini and decide the music for the next
@@ -543,10 +626,10 @@ static void after_open(const char *path) {
         g_setup_inst = g_es_instance;
         g_scanning = true;
         diag_reset();
-        diag("eShop abierta (eShop-U v1.4.1) por %s, instancia %u", fresh ? "URL original en memoria" : "initial.oma",
+        diag("eShop opened (eShop-U v1.4.2) via %s, instance %u", fresh ? "cached original URL" : "initial.oma",
              (unsigned) g_es_instance);
-        diag("ini (leido en el menu): %s | servidor=%s | bgm=%s | musica SD=%s | stream applet=%s",
-             g_ini_inproc == 1 ? "si" : "no", g_cfg.host, g_cfg.bgm, g_bgm_sdrel[0] ? g_bgm_sdrel : "-",
+        diag("config read in menu: %s | server=%s | bgm=%s | SD music=%s | applet stream=%s",
+             g_ini_inproc == 1 ? "yes" : "no", g_cfg.host, g_cfg.bgm, g_bgm_sdrel[0] ? g_bgm_sdrel : "-",
              g_bgm_applet[0] ? g_bgm_applet : "-");
         if (g_ready && g_cfg.enabled) {
             g_hit_url_p    = 0;
@@ -563,9 +646,9 @@ static void after_open(const char *path) {
                 snprintf(hp, sizeof(hp), "127.0.0.1:%d", px);
                 set_target(hp);
             }
-            diag("pagina: %s", g_url_new);
+            diag("page: %s", g_url_new);
             uint32_t quick = g_spots > 0 ? quick_rewrite() : 0;
-            if (g_spots > 0) diag("reescritura rapida: %u de %d (archivo: %s)", quick, g_spots, path);
+            if (g_spots > 0) diag("fast rewrite: %u of %d (file: %s)", quick, g_spots, path);
             OSTime t0 = OSGetTime();
             OSReport("[eShop-U] initial.oma opened, rewriting eShop URL -> %s\n", g_url_new);
             if (!quick) rewrite_eshop_memory();
@@ -650,16 +733,16 @@ WUPS_MUST_REPLACE_FOR_PROCESS(socket_lib_init_eShop, WUPS_LOADER_LIBRARY_NSYSNET
 static void flush_eshop_results() {
     if (g_runs == g_logged_runs) return;
     g_logged_runs = g_runs;
-    log_line("eShop abierta: url_pretendo=%u url_nintendo=%u allow_pretendo=%u allow_nintendo=%u fallos=%u (%u ms)",
+    log_line("eShop opened: pretendo_urls=%u nintendo_urls=%u pretendo_allowlist=%u nintendo_allowlist=%u write_failures=%u (%u ms)",
              g_hit_url_p, g_hit_url_n, g_hit_allow_p, g_hit_allow_n, g_write_fail, g_scan_ms);
-    log_line("  ini leido en el menu: %s | servidor local=%d (puerto %d)", g_ini_inproc == 1 ? "si" : "no", g_srv_state,
+    log_line("  config read in menu: %s | local server=%d (port %d)", g_ini_inproc == 1 ? "yes" : "no", g_srv_state,
              local_server_port());
-    log_line("  Musica: bgm=%s temporada=%s, stream principal abierto %u veces, redirigido %u%s%s", g_cfg.bgm, season_now(),
+    log_line("  Music: bgm=%s season=%s, main stream opened %u times, redirected %u%s%s", g_cfg.bgm, season_now(),
              g_bgm_seen, g_bgm_redirect, g_bgm_redirect ? " -> " : "", g_bgm_redirect ? g_bgm_path : "");
     if (g_hit_url_p == 0 && g_hit_url_n == 0) {
-        log_line("  -> No se encontro la URL de la eShop. Inkay esta activo? (o activa override_nintendo=1)");
+        log_line("  -> eShop URL not found. Is Inkay enabled? (or set override_nintendo=1)");
     } else if (g_hit_allow_p == 0 && g_hit_allow_n == 0) {
-        log_line("  -> URL cambiada pero no la allowlist: el applet podria rechazar el dominio");
+        log_line("  -> URL changed but the allowlist was not: the applet may reject the domain");
     }
 }
 
@@ -669,10 +752,10 @@ static void flush_eshop_results() {
 static Config s_edit;
 static bool s_editChanged = false, s_rebuild = false;
 static const uint32_t PORTS[] = {80, 8080, 8000, 8081, 5000, 3000};
-static ConfigItemMultipleValuesPair s_portPairs[7], s_bgmPairs[5];
+static ConfigItemMultipleValuesPair s_portPairs[7], s_bgmPairs[5], s_langPairs[LANG_COUNT];
 static char s_portNames[7][8], s_bgmOther[40], s_srvText[96];
 static const char *const BGM_IDS[] = {"auto", "BGM_WOOD_MAIN", "BGM_WOOD_SETTING", "BGM_WOOD_BOOT_0"};
-static const char *const BGM_NAMES[] = {"Automatica (temporada)", "Principal", "Configuracion", "Inicio"};
+static const StrKey BGM_STR_KEYS[] = {STR_BGM_AUTO, STR_BGM_MAIN, STR_BGM_SETTING, STR_BGM_BOOT};
 
 static void cb_enabled(ConfigItemBoolean *, bool v) { s_edit.enabled = v; s_editChanged = true; }
 static void cb_override(ConfigItemBoolean *, bool v) { s_edit.override_nintendo = v; s_editChanged = true; }
@@ -684,6 +767,10 @@ static void cb_ip(ConfigItemIPAddress *, uint32_t ip) {
 static void cb_port(ConfigItemMultipleValues *, uint32_t v) { s_edit.port = (int) v; s_editChanged = true; }
 static void cb_bgm(ConfigItemMultipleValues *, uint32_t v) {
     snprintf(s_edit.bgm, sizeof(s_edit.bgm), "%s", v < 4 ? BGM_IDS[v] : s_bgmOther);
+    s_editChanged = true;
+}
+static void cb_lang(ConfigItemMultipleValues *, uint32_t v) {
+    snprintf(s_edit.lang, sizeof(s_edit.lang), "%s", lang_code((int) v));
     s_editChanged = true;
 }
 
@@ -700,14 +787,14 @@ static WUPSConfigAPICallbackStatus cfg_open(WUPSConfigCategoryHandle root) {
     s_editChanged = false;
     s_rebuild     = false;
     bool ok = true;
-    ok &= WUPSConfigItemBoolean_AddToCategory(root, "enabled", "Activar eShop-U", true, s_edit.enabled, cb_enabled) == WUPSCONFIG_API_RESULT_SUCCESS;
-    ok &= WUPSConfigItemBoolean_AddToCategory(root, "override", "Reemplazar tambien la eShop de Nintendo (sin Inkay)", false,
+    ok &= WUPSConfigItemBoolean_AddToCategory(root, "enabled", tr(STR_CFG_ENABLED), true, s_edit.enabled, cb_enabled) == WUPSCONFIG_API_RESULT_SUCCESS;
+    ok &= WUPSConfigItemBoolean_AddToCategory(root, "override", tr(STR_CFG_OVERRIDE), false,
                                               s_edit.override_nintendo, cb_override) == WUPSCONFIG_API_RESULT_SUCCESS;
     uint32_t ip;
     if (parse_ipv4(s_edit.host, &ip)) {
-        ok &= WUPSConfigItemIPAddress_AddToCategory(root, "server", "Servidor de la tienda (IP)", ip, ip, cb_ip) == WUPSCONFIG_API_RESULT_SUCCESS;
+        ok &= WUPSConfigItemIPAddress_AddToCategory(root, "server", tr(STR_CFG_SERVER), ip, ip, cb_ip) == WUPSCONFIG_API_RESULT_SUCCESS;
     } else {
-        snprintf(s_srvText, sizeof(s_srvText), "Servidor: %s (cambialo en la tienda o en el ini)", s_edit.host);
+        snprintf(s_srvText, sizeof(s_srvText), tr(STR_CFG_SERVER_STUB), s_edit.host);
         WUPSConfigItemStub_AddToCategory(root, s_srvText);
     }
     int np = 0, cur = 0;
@@ -725,24 +812,31 @@ static WUPSConfigAPICallbackStatus cfg_open(WUPSConfigCategoryHandle root) {
         s_portPairs[np] = {(uint32_t) s_edit.port, s_portNames[np]};
         np++;
     }
-    ok &= WUPSConfigItemMultipleValues_AddToCategory(root, "port", "Puerto del servidor", 0, cur, s_portPairs, np, cb_port) ==
+    ok &= WUPSConfigItemMultipleValues_AddToCategory(root, "port", tr(STR_CFG_PORT), 0, cur, s_portPairs, np, cb_port) ==
           WUPSCONFIG_API_RESULT_SUCCESS;
     int nb = 4, bcur = 0;
     for (int i = 0; i < 4; i++) {
-        s_bgmPairs[i] = {(uint32_t) i, BGM_NAMES[i]};
+        s_bgmPairs[i] = {(uint32_t) i, tr(BGM_STR_KEYS[i])};
         if (strcmp(s_edit.bgm, BGM_IDS[i]) == 0) bcur = i;
     }
     if (strncmp(s_edit.bgm, "sd:", 3) == 0) {
         snprintf(s_bgmOther, sizeof(s_bgmOther), "%s", s_edit.bgm);
         s_bgmPairs[4] = {4, s_bgmOther};
-        bcur = nb = 5;
+        nb   = 5;
         bcur = 4;
     }
-    ok &= WUPSConfigItemMultipleValues_AddToCategory(root, "bgm", "Musica de fondo", 0, bcur, s_bgmPairs, nb, cb_bgm) ==
+    ok &= WUPSConfigItemMultipleValues_AddToCategory(root, "bgm", tr(STR_CFG_BGM), 0, bcur, s_bgmPairs, nb, cb_bgm) ==
           WUPSCONFIG_API_RESULT_SUCCESS;
-    ok &= WUPSConfigItemBoolean_AddToCategory(root, "rebuild", "Volver a leer los juegos instalados al cerrar", false, false, cb_rebuild) ==
+    int lcur = lang_index(s_edit.lang);
+    if (lcur < 0) lcur = LANG_EN;
+    for (int i = 0; i < LANG_COUNT; i++) {
+        s_langPairs[i] = {(uint32_t) i, lang_name(i)};
+    }
+    ok &= WUPSConfigItemMultipleValues_AddToCategory(root, "lang", tr(STR_CFG_LANG), LANG_EN, lcur, s_langPairs, LANG_COUNT, cb_lang) ==
           WUPSCONFIG_API_RESULT_SUCCESS;
-    WUPSConfigItemStub_AddToCategory(root, "eShop-U v1.4.1 - mas opciones en la tienda: Configuracion");
+    ok &= WUPSConfigItemBoolean_AddToCategory(root, "rebuild", tr(STR_CFG_REBUILD), false, false, cb_rebuild) ==
+          WUPSCONFIG_API_RESULT_SUCCESS;
+    WUPSConfigItemStub_AddToCategory(root, tr(STR_CFG_FOOTER));
     return ok ? WUPSCONFIG_API_CALLBACK_RESULT_SUCCESS : WUPSCONFIG_API_CALLBACK_RESULT_ERROR;
 }
 
@@ -761,10 +855,12 @@ static void cfg_close() {
         if (m > 0) m = ini_set(b, "server", s_edit.host, a, sizeof(a));
         if (m > 0) m = ini_set(a, "port", port, b, sizeof(b));
         if (m > 0) m = ini_set(b, "bgm", s_edit.bgm, a, sizeof(a));
+        if (m > 0) m = ini_set(a, "lang", s_edit.lang, b, sizeof(b));
+        if (m > 0) m = ini_set(b, "lang_ver", LANG_MIGRATION_VER, a, sizeof(a));
         if (m > 0 && (f = fopen(CONFIG_PATH, "w")) != nullptr) {
             fwrite(a, 1, (size_t) m, f);
             fclose(f);
-            log_line("Config cambiada desde el menu de Aroma");
+            log_line("Config changed from the Aroma menu");
         }
         load_config();
     }
@@ -776,11 +872,11 @@ static void cfg_close() {
 }
 
 INITIALIZE_PLUGIN() {
-    log_line("==== eShop-U v1.4.1 cargado ====");
+    log_line("==== eShop-U v1.4.2 loaded ====");
     load_config();
     NotificationModule_InitLibrary();
     WUPSConfigAPIOptionsV1 opts = {.name = "eShop-U"};
-    if (WUPSConfigAPI_Init(opts, cfg_open, cfg_close) != WUPSCONFIG_API_RESULT_SUCCESS) log_line("menu de configuracion: no disponible");
+    if (WUPSConfigAPI_Init(opts, cfg_open, cfg_close) != WUPSCONFIG_API_RESULT_SUCCESS) log_line("Config menu unavailable");
 }
 
 static bool is_wii_u_menu() { return (OSGetTitleID() & 0xFFFFFFFFFFFFF0FFull) == 0x0005001010040000ull; }
@@ -804,14 +900,40 @@ static void save_eshop_files() {
     }
 }
 
+// The eShop applet is already closed when this callback runs. Install the verified update that
+// the store staged outside Aroma's plugin folder, keeping a rollback copy until rename succeeds.
+static bool apply_staged_plugin_update() {
+    const char *staged = "fs:/vol/external01/wiiu/eshop-u/update/eshop-u.wps";
+    const char *current = "fs:/vol/external01/wiiu/environments/aroma/plugins/eshop-u.wps";
+    const char *backup = "fs:/vol/external01/wiiu/eshop-u/update/eshop-u.previous.wps";
+    struct stat st;
+    if (stat(staged, &st) != 0 || st.st_size <= 0) return false;
+
+    bool hadCurrent = stat(current, &st) == 0;
+    remove(backup);
+    if (hadCurrent && rename(current, backup) != 0) {
+        log_line("Plugin update is staged but the current WPS could not be backed up");
+        return false;
+    }
+    if (rename(staged, current) == 0) {
+        remove(backup);
+        log_line("Plugin update installed on SD; restart the console to load it");
+        return true;
+    }
+    if (hadCurrent) rename(backup, current);
+    log_line("Plugin update is staged but could not be installed; the old WPS was restored");
+    return false;
+}
+
 ON_APPLICATION_START() {
     flush_eshop_results();
     log_line("App: %016llX", OSGetTitleID());
     if (is_wii_u_menu()) {
+        apply_staged_plugin_update(); // also finish a staged update left by a forced shutdown
         prepare_launch(); // ini + music for the next eShop launch
         save_eshop_files();
         int n = local_server_cache_mii();
-        log_line("Mii copiado para la eShop: %d | juegos guardados la vez anterior: %d", n, g_cache_result);
+        log_line("Mii copied for the eShop: %d | titles cached previously: %d", n, g_cache_result);
         local_server_cache_titles();
         news_watch_start();
         assets_start(); // original eShop images: load, or get them the first time
@@ -836,8 +958,9 @@ ON_ACQUIRED_FOREGROUND() {
     local_server_on_applet_closed();
     flush_eshop_results();
     save_eshop_files();
+    apply_staged_plugin_update();
     prepare_launch();
-    log_line("Menu de Wii U recupera la pantalla: applet cerrado (instancia %u -> %u)", (unsigned) before, (unsigned) g_es_instance);
+    log_line("Wii U Menu regained focus: applet closed (instance %u -> %u)", (unsigned) before, (unsigned) g_es_instance);
     news_watch_pause(false);
     assets_pause(false);
 }
@@ -857,5 +980,5 @@ ON_APPLICATION_ENDS() {
 DEINITIALIZE_PLUGIN() {
     flush_eshop_results();
     NotificationModule_DeInitLibrary();
-    log_line("eShop-U descargado");
+    log_line("eShop-U unloaded");
 }

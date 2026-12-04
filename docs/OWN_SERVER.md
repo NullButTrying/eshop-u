@@ -41,14 +41,22 @@ What the portal does:
 |---|---|
 | Overview | Users, active today, downloads, reviews, and the latest downloads |
 | Users | Every console that opens the store (account, Mii, IP, visits). **Block**: the store shows them a notice and they cannot download or write reviews. You can also block the whole console (its IP) |
-| Programs | Add, edit or remove programs: upload the `.wuhb`, `.rpx` or `.wps`, the icon, banner and screenshots. Set price, version, category and featured |
+| Programs | Add, edit or remove programs: upload the `.wuhb`, `.rpx` or `.wps`, icon, banner and screenshots. Set price, version, release date, genre, license, website, category, featured status and icon shape |
 | News | Publish, edit and delete news |
 | Reviews | Read and delete reviews |
 | Store | Store name, a notice shown when the store opens (for example, maintenance), and the password |
 
 Changes are saved to `shop/catalog.json`, and consoles see them the next time they open the store. User data, statistics and the password (only its hash) are kept in `shop_cache/`, which is never published.
 
-The portal's interface is in Spanish for now.
+The portal's interface is in English.
+
+For program artwork, the portal recommends a **512×512 square icon** or a **512×300 wide icon** (1024×1024 or 1024×600 for best quality), a **1280×330 banner**, and **1280×720 screenshots**. Select the icon shape when adding or editing a program. The Homebrew App Store artwork is classified from its image dimensions automatically.
+
+The storefront also supports dark mode and the orange, blue, green, Pretendo purple and Protarium red accent themes. Users can choose these in **Settings**.
+
+## Plugin updates
+
+The console can check for the latest stable release of eShop-U from GitHub through the store server. When an update is available, download it from the store's settings; the plugin stages the file and applies it after the eShop applet closes. Restart the console to load the new plugin. The server needs outbound internet access to GitHub for this feature.
 
 ## 3. Adding programs to the catalog by hand
 

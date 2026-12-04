@@ -8,7 +8,7 @@
  * Catalog: catalog.json (this store) + the Homebrew App Store list (hb-app.store), read through /__hbas__/.
  */
 (function () {
-  var VERSION = '1.4.0';
+  var VERSION = '1.4.2';
 
   // ------------------------------------------------------------------ utils
   function $(id) { return document.getElementById(id); }
@@ -55,15 +55,138 @@
     try { window.localStorage.setItem('eshopu.' + key, s); } catch (e) {}
   }
 
+  // User-selectable accent palette. Injected rules also work on older WebKit versions
+  // that cannot be assumed to support CSS custom properties.
+  var ACCENT_COLORS = {
+    orange: { main: '#f07a1a', bright: '#ff8a00', hot: '#ff7d00', light: '#f39a1e', deep: '#c75d0c', soft: '#ffb347', text: '#e05a00', iconHue: 0 },
+    blue: { main: '#2877cf', bright: '#2588e5', hot: '#1768bd', light: '#3b91df', deep: '#124e91', soft: '#66b0f4', text: '#185a9e', iconHue: 182 },
+    green: { main: '#238b4c', bright: '#2aa55b', hot: '#237c43', light: '#43ae65', deep: '#166333', soft: '#72cf8d', text: '#18763d', iconHue: 90 },
+    pretendo: { main: '#7650b8', bright: '#8d63d2', hot: '#633d9e', light: '#9268cc', deep: '#512f83', soft: '#b08be3', text: '#644093', iconHue: 242 },
+    protarium: { main: '#c44756', bright: '#d95863', hot: '#a93243', light: '#d04d58', deep: '#942b3a', soft: '#ed7e88', text: '#a92d3f', iconHue: 322 }
+  };
+  var ACCENTS = [
+    { id: 'orange', label: 'accent_orange' }, { id: 'blue', label: 'accent_blue' }, { id: 'green', label: 'accent_green' },
+    { id: 'pretendo', label: 'accent_pretendo' }, { id: 'protarium', label: 'accent_protarium' }
+  ];
+  var ACCENT = load('accent', 'orange');
+  if (!ACCENT_COLORS[ACCENT]) ACCENT = 'orange';
+  var DARK_MODE = !!load('dark_mode', false);
+  function applyAccent() {
+    var c = ACCENT_COLORS[ACCENT] || ACCENT_COLORS.orange;
+    var sprite = ACCENT === 'orange' ? '' : '-' + ACCENT;
+    var spriteSet = 'menu' + sprite + (DARK_MODE ? '-dark' : '');
+    var topSet = 'top' + sprite + (DARK_MODE ? '-dark' : '');
+    var pageSet = 'pagination' + sprite + (DARK_MODE ? '-dark' : '');
+    var css = '#top-search,.top-search{border-color:' + c.main + '!important;}' +
+      '#side .hint,#side-balance .side-ico,#side-search .side-ico,#side-back .side-ico.ico-back,#side-back .side-ico.ico-close,.vw-close{' +
+      'background-image:url(/ninja/img/geisha/' + spriteSet + '.png?v=136)!important;}' +
+      (DARK_MODE ? 'body.dark-mode #side-back .side-ico.ico-back,body.dark-mode #side-back:focus .side-ico.ico-back,' +
+        'body.dark-mode #side-back.pressed .side-ico.ico-back,body.dark-mode #side-back:active .side-ico.ico-back{' +
+        'background-image:url(/ninja/img/geisha/' + spriteSet + '.png?v=136)!important;}' : '') +
+      '#topbar .top-ico{background-image:url(/ninja/img/geisha/' + topSet + '.png?v=134)!important;}' +
+      '.pg-arrow{background-image:url(/ninja/img/geisha/' + pageSet + '.png?v=134)!important;}' +
+      (DARK_MODE ? 'body.dark-mode #side .hint{background-image:url(/ninja/img/geisha/menu' + sprite + '.png?v=136)!important;}' : '') +
+      '.badge{color:' + c.text + '!important;}.tp-stars{color:' + c.light + '!important;}' +
+      '.lrow .rank{color:' + c.main + '!important;}.lrow.sel{border-color:' + c.main + '!important;}' +
+      '.tab.on{background:' + c.main + '!important;background:-webkit-linear-gradient(top,' + c.soft + ' 0%,' + c.main + ' 100%)!important;border-color:' + c.deep + '!important;}' +
+      '.pill-tab.on{background:' + c.light + '!important;background:-webkit-linear-gradient(top,' + c.soft + ' 0%,' + c.main + ' 100%)!important;}' +
+      '.spinner{border-top-color:' + c.main + '!important;}.sec{border-left-color:' + c.light + '!important;}' +
+      '.tsec:before{background-color:' + c.bright + '!important;}' +
+      '.pg.on{background:' + c.main + '!important;background:-webkit-linear-gradient(top,' + c.soft + ' 0%,' + c.bright + ' 100%)!important;}' +
+      '.side-item:focus .side-label,.side-item.pressed .side-label,.side-item:active .side-label,.side-item.cur .side-label,' +
+      '.side-bottom.light:focus .side-label,.side-bottom.light.pressed .side-label,.side-bottom.light:active .side-label,' +
+      'body.dark-mode #side-back.side-bottom.light:focus .side-label,body.dark-mode #side-back.side-bottom.light.pressed .side-label,' +
+      'body.dark-mode #side-back.side-bottom.light:active .side-label,' +
+      '.dlg-small,.sim-note,.rvopt.sel{color:' + c.hot + '!important;}' +
+      '.side-bottom.light:focus,.side-bottom.light.pressed,.side-bottom.light:active{color:' + c.hot + '!important;}' +
+      '.selbox:focus,.selbox.pressed,.selbox.focus,.erow-main:focus,.erow-main.pressed,.ncard:focus,.ncard.pressed,' +
+      '.portrait:focus .pt-art,.portrait.pressed .pt-art,.shot3:focus,.shot3.pressed,.rvopt.sel,.cc-tbtn.sel,' +
+      '.rel-btn:focus,.rel-btn.pressed{border-color:' + c.bright + '!important;}' +
+      '.erow-buy:focus,.erow-buy.pressed,.erow-wish:focus,.erow-wish.pressed{box-shadow:inset 0 0 0 3px ' + c.bright + '!important;}' +
+      '.pg:focus,.pg.pressed{box-shadow:0 0 0 3px ' + c.bright + ',0 3px 10px 0 rgba(0,0,0,.6)!important;}' +
+      '.selbox:focus,.selbox.pressed,.selbox.focus{box-shadow:0 0 0 2px ' + c.bright + '!important;}' +
+      '.chev{border-right-color:' + c.bright + '!important;border-bottom-color:' + c.bright + '!important;}' +
+      '.rel-btn:focus .rel-arr,.rel-btn.pressed .rel-arr{border-color:' + c.bright + '!important;}' +
+      '.ico-home,.ico-pencil,.ico-charts,.ico-news,.ico-check,.ico-list,.ico-download,.ico-gear,.ico-funds,.ico-music,.ico-dpad{' +
+      '-webkit-filter:hue-rotate(' + c.iconHue + 'deg);filter:hue-rotate(' + c.iconHue + 'deg);}' +
+      '.fi-prepaid,.fi-credit{-webkit-filter:hue-rotate(' + c.iconHue + 'deg);filter:hue-rotate(' + c.iconHue + 'deg);}' +
+      '#topbar .top-ico,#side-balance .side-ico,#side-search .side-ico,#side-back .side-ico{-webkit-filter:none!important;filter:none!important;}' +
+      '.upd-bar,#ticker-txt{color:' + c.text + '!important;}.dl-badge{background:' + c.bright + '!important;}' +
+      '.accent-btn.sel{border-color:' + c.bright + '!important;}' +
+      '.dark-mode .tick.ico-check:after,.dark-mode .chk.ico-check:after{border-color:' + c.bright + '!important;}';
+    var iconNames = ['home','pencil','charts','news','check','list','download','gear','activity','funds','music','dpad','search-o'];
+    var iconCss = '', ii;
+    for (ii = 0; ii < iconNames.length; ii++)
+      iconCss += '.ico-' + iconNames[ii] + '{background-image:url(/ninja/img/' + iconNames[ii] + sprite + (DARK_MODE ? '-dark' : '') + '.svg?v=134)!important;-webkit-filter:none!important;filter:none!important;}';
+    iconCss += '.fi-prepaid{background-image:url(/ninja/img/geisha/ico_money06_prepaid' + sprite + '.png?v=134)!important;-webkit-filter:none!important;filter:none!important;}' +
+      '.fi-credit{background-image:url(/ninja/img/geisha/ico_money06_credit' + sprite + '.png?v=134)!important;-webkit-filter:none!important;filter:none!important;}';
+    css += iconCss;
+    var style = document.getElementById('eshopu-accent-style');
+    if (!style) { style = document.createElement('style'); style.id = 'eshopu-accent-style'; document.head.appendChild(style); }
+    style.textContent = css;
+  }
+  applyAccent();
+
+  function applyDarkMode() {
+    if (DARK_MODE) {
+      addClass(document.documentElement, 'dark-mode');
+      addClass(document.body, 'dark-mode');
+    } else {
+      delClass(document.documentElement, 'dark-mode');
+      delClass(document.body, 'dark-mode');
+    }
+    applyAccent();
+  }
+  applyDarkMode();
+
   // ------------------------------------------------------------------ language
-  var LANGS = window.ESHOPU_LANGS || [{ id: 'es', name: 'Español' }];
+  var LANGS = window.ESHOPU_LANGS || [{ id: 'en', name: 'English' }];
   var TEXT = window.ESHOPU_TEXT || {};
-  var LANG = 0;
+  var LANG = 1; // English default
+  function hasLang(id) {
+    for (var i = 0; i < LANGS.length; i++) if (LANGS[i].id === id) return true;
+    return false;
+  }
   function setLang(id) {
     for (var i = 0; i < LANGS.length; i++) if (LANGS[i].id === id) { LANG = i; return; }
+    for (i = 0; i < LANGS.length; i++) if (LANGS[i].id === 'en') { LANG = i; return; }
     LANG = 0;
   }
-  setLang(load('lang', 'es'));
+  var SYS_LANG_NUM = { 0: 'ja', 1: 'en', 2: 'fr', 3: 'de', 4: 'it', 5: 'es', 8: 'nl', 9: 'pt' };
+  function normLang(v) {
+    if (v == null) return null;
+    if (typeof v === 'number' || /^\d+$/.test(String(v))) return SYS_LANG_NUM[parseInt(v, 10)] || 'en';
+    var s = String(v).toLowerCase().replace(/^\s+|\s+$/g, '').replace(/_/g, '-');
+    if (!s) return null;
+    var names = { japanese: 'ja', english: 'en', french: 'fr', german: 'de', italian: 'it', spanish: 'es', dutch: 'nl', portuguese: 'pt' };
+    if (names[s]) return names[s];
+    var p = s.split('-')[0];
+    return hasLang(p) ? p : 'en';
+  }
+  function detectConsoleLang() {
+    try {
+      var ss = window.wiiuSystemSetting;
+      if (ss && typeof ss.getLanguage === 'function') {
+        var l = normLang(ss.getLanguage());
+        if (l) return l;
+      }
+    } catch (e) {}
+    try {
+      var nav = navigator.language || navigator.userLanguage || '';
+      if (nav) return normLang(nav) || 'en';
+    } catch (e) {}
+    return 'en';
+  }
+  var LANG_MIGRATION_VER = '1.4.2';
+  var savedLang = load('lang', null);
+  var langMigVer = load('lang_v', '');
+  if (langMigVer !== LANG_MIGRATION_VER) {
+    setLang(detectConsoleLang());
+    save('lang', LANGS[LANG].id);
+    save('lang_v', LANG_MIGRATION_VER);
+  } else {
+    setLang(savedLang || 'en');
+  }
   // T('key') or T('key', arg): text in the chosen language (HTML-safe keys only contain <br>).
   function T(k, a, b) {
     var e = TEXT[k], s = e ? (e[LANG] || e[1] || e[0]) : k;
@@ -122,6 +245,10 @@
   })();
   var bgmNow = 'main';
   function bgmFor(view) {
+    var selected = (PLUG && PLUG.bgm) || load('bgm', 'auto');
+    // A track chosen in Settings is persistent. Only auto mode follows the applet's
+    // normal main/settings transitions while navigating through the store.
+    if (selected !== 'auto') return;
     var want = (view === 'dl' || view === 'dlc' || view === 'dlp') ? 'setting' : 'main';
     if (want === bgmNow || !BGM_FN) return;
     bgmNow = want;
@@ -279,6 +406,36 @@
       download: { pkg: n, md5: p.md5 || '', ver: p.version || '', size: (p.filesize || 0) * 1024 }
     };
   }
+  // Infer square vs. rectangular Homebrew App Store icons from the actual image size.
+  // Keep only a few requests active at once so large catalogs do not flood the console.
+  function detectHbasIconShapes() {
+    var queue = HB.slice(0), next = 0, active = 0, changed = false, total = queue.length;
+    function finish() {
+      if (next >= total && active === 0 && changed) route();
+    }
+    function pump() {
+      while (active < 4 && next < total) {
+        (function (it) {
+          var im = new Image();
+          active++;
+          function setShape(square) {
+            var shape = square ? 'square' : 'rectangular';
+            if (it.icon_shape !== shape) { it.icon_shape = shape; changed = true; }
+            active--;
+            pump();
+          }
+          im.onload = function () {
+            var w = im.naturalWidth || im.width, h = im.naturalHeight || im.height;
+            setShape(w > 0 && h > 0 && Math.max(w, h) / Math.min(w, h) <= 1.1);
+          };
+          im.onerror = function () { setShape(false); };
+          im.src = it.icon;
+        }(queue[next++]));
+      }
+      finish();
+    }
+    pump();
+  }
   function loadHbas(done) {
     var x = new XMLHttpRequest();
     x.onreadystatechange = function () {
@@ -298,6 +455,7 @@
       computeInstalled();
       fetchManifests();
       report('hbas:' + HB.length, true);
+      detectHbasIconShapes();
       done();
     };
     try { x.open('GET', HBAS + '/repo.json', true); x.send(null); } catch (e) { done(); }
@@ -325,8 +483,12 @@
     if (src) return pic(src);
     return genArt(it, kind === 'tile' ? 'icon' : kind);
   }
-  // Images keep their own proportions, centred on white (App Store icons are 256x150, banners 848x208).
-  function pic(src) { return '<span class="pic" style="background-image:url(\'' + esc(src).replace(/'/g, '%27') + '\')"></span>'; }
+  function iconShapeClass(it) { return it && it.icon_shape === 'square' ? ' icon-square' : ''; }
+  // Image proportions are stored with each app: Homebrew App Store icons are wide, custom stores can use square icons.
+  function pic(src) {
+    var mat = DARK_MODE ? '#252c38' : '#ffffff';
+    return '<span class="pic" style="background-image:url(\'' + esc(src).replace(/'/g, '%27') + '\');background-color:' + mat + '"></span>';
+  }
   // This store's own texts (catalog.json) may carry translations: "i18n": {"en": {"description": "..."}}
   function loc(o, f) {
     var t = o && o.i18n && o.i18n[LANGS[LANG].id];
@@ -395,8 +557,8 @@
   function eRow(it, rank) {
     var owned = !!ACQ[it.id], inst = INST[it.id];
     return '<div class="erow">' +
-      link('erow-main', 'title', it.id,
-        '<span class="erow-icon">' + art(it, 'icon') + (rank ? '<span class="rank-badge">' + rank + '</span>' : '') + '</span>' +
+      link('erow-main' + iconShapeClass(it), 'title', it.id,
+        '<span class="erow-icon' + iconShapeClass(it) + '">' + art(it, 'icon') + (rank ? '<span class="rank-badge">' + rank + '</span>' : '') + '</span>' +
         '<span class="erow-name">' + esc(it.name) + '</span>' +
         '<span class="erow-dl">' + rateLine(it.id) + '<span class="rate-dl">' + esc(it.downloads ? T('dl_count', it.downloads) : '') + '</span></span>' +
         '<span class="erow-plat">' + esc(platform(it)) + '</span>' +
@@ -443,9 +605,10 @@
         '<div class="lhead-n">' + esc(T('items_n', l.length)) + '</div></div>' +
         '<div class="lhead-sort"><div class="lhead-lbl">' + esc(T('sort_by')) + '</div>' +
         selBox('list', [[key + '|dl|1', T('sort_dl')], [key + '|name|1', T('sort_name')], [key + '|new|1', T('sort_new')]], key + '|' + sort + '|1') + '</div></div>';
+    h += pager(key + '|' + sort, page, pages);
     if (!l.length) return h + '<div class="empty">' + esc(T(key.indexOf('q:') === 0 ? 'no_results' : 'acq_none')) + '</div>';
     for (var i = (page - 1) * PER_PAGE; i < l.length && i < page * PER_PAGE; i++) h += eRow(l[i]);
-    return h + pager(key + '|' + sort, page, pages);
+    return h;
   };
   views.cat = function (c) { return views.list('cat:' + c); };
 
@@ -496,19 +659,24 @@
   function portrait(key, title, list) {
     var c = CAT_COLOR[key.replace('cat:', '')] || '#888';
     var bg = 'background:' + c + ';background:-webkit-linear-gradient(-60deg,' + shade(c, 0.3) + ' 0%,' + c + ' 50%,' + shade(c, -0.25) + ' 100%)';
-    var a = list[0], b = list[1], d = list[2];
+    var count = Math.min(list.length, 4), icons = '', i, it, slot;
+    for (i = 0; i < count; i++) {
+      it = list[i]; slot = i + 1;
+      icons += '<span class="pt-ic pt-ic' + slot + (count === 1 ? ' single' : '') + iconShapeClass(it) + '">' + art(it, 'icon') + '</span>';
+    }
     return link('portrait', 'list', key,
       '<span class="pt-art" style="' + bg + '">' +
         '<span class="pt-dots"></span>' +
-        (b ? '<span class="pt-ic pt-ic2">' + art(b, 'icon') + '</span>' : '') +
-        (d ? '<span class="pt-ic pt-ic3">' + art(d, 'icon') + '</span>' : '') +
-        (a ? '<span class="pt-ic pt-ic1">' + art(a, 'icon') + '</span>' : '') +
+        icons +
       '</span><span class="pt-cap">' + esc(title) + '</span>');
   }
   views.home = function () {
     var h = '', i, it;
     // Featured: this store's picks, then the most downloaded Aroma apps.
-    if (GNOTICE) { h += '<div class="ticker"><span id="ticker-txt">' + esc(GNOTICE) + '</span></div>'; ticker(); }
+    if (GNOTICE) {
+      var logos = GNOTICE_LOGO ? '<img src="img/eshop-u-logo' + (DARK_MODE ? '-dark' : '') + '.svg?v=134" alt="eShop-U">' : '';
+      h += '<div class="ticker"><span id="ticker-txt" style="color:' + esc(GNOTICE_COLOR) + ' !important">' + logos + esc(GNOTICE) + logos + '</span></div>'; ticker();
+    }
     var feat = [];
     for (i = 0; i < (data.featured || []).length; i++) if (byId[data.featured[i]]) feat.push(byId[data.featured[i]]);
     var ar = hbCat('aroma');
@@ -548,7 +716,7 @@
   var hbTried = false;
 
   function tileHtml(it) {
-    return link('tile', 'title', it.id, '<span class="art" style="display:block">' + art(it, 'tile') +
+    return link('tile' + iconShapeClass(it), 'title', it.id, '<span class="art" style="display:block">' + art(it, 'tile') +
       (it.badge ? '<span class="badge">' + esc(loc(it, 'badge')) + '</span>' : '') +
       '</span><span class="cap" style="display:block">' + esc(it.name) + '</span>');
   }
@@ -586,7 +754,7 @@
           link('btn-white' + (wish[it.id] ? ' on' : ''), 'wish', it.id, wishInner(!!wish[it.id])) +
           (inst ? link('btn-white', 'dlremove', it.id, esc(T('del'))) : '') +
         '</div>' +
-        '<div class="tp2-head">' +
+        '<div class="tp2-head' + iconShapeClass(it) + '">' +
           '<div class="tp2-icon">' + art(it, 'icon') + '</div>' +
           '<div class="tp2-name">' + esc(it.name) + '</div>' +
           '<div class="tp2-dl">' + rateLine(it.id) + '<span class="rate-dl">' + esc(it.downloads ? T('dl_count', it.downloads) : '') + '</span></div>' +
@@ -763,6 +931,67 @@
   function hasFile(p) { return !!(SDFILES && SDFILES[String(p).replace(/^\/+/, '').toLowerCase()]); }
 
   var SVER = load('sver', {});   // this store's items: version last downloaded
+  var PLUGIN_UPDATE_ID = 'eshop-u-plugin-update';
+  var PLUGIN_UPDATE = { state: 'idle', info: null, checkedAt: 0 };
+  function versionCompare(a, b) {
+    var aa = String(a || '').match(/\d+/g) || [], bb = String(b || '').match(/\d+/g) || [];
+    for (var i = 0; i < Math.max(aa.length, bb.length); i++) {
+      var av = parseInt(aa[i] || '0', 10), bv = parseInt(bb[i] || '0', 10);
+      if (av !== bv) return av > bv ? 1 : -1;
+    }
+    return 0;
+  }
+  function checkPluginUpdate(force) {
+    if (PLUGIN_UPDATE.state === 'checking' || (!force && PLUGIN_UPDATE.checkedAt && new Date().getTime() - PLUGIN_UPDATE.checkedAt < 900000)) return;
+    PLUGIN_UPDATE.state = 'checking';
+    var x = new XMLHttpRequest();
+    x.onreadystatechange = function () {
+      if (x.readyState !== 4) return;
+      PLUGIN_UPDATE.checkedAt = new Date().getTime();
+      if (x.status === 200) {
+        try {
+          var j = JSON.parse(x.responseText);
+          if (j && j.ok && j.version && j.url && /^[0-9a-f]{64}$/i.test(j.sha256 || '') && +j.size > 0) {
+            PLUGIN_UPDATE.info = j;
+            PLUGIN_UPDATE.state = PLUGIN_UPDATE.state === 'downloaded' ? 'downloaded' :
+              (versionCompare(j.version, PLUG && PLUG.v) > 0 ? 'available' : 'current');
+          } else PLUGIN_UPDATE.state = 'error';
+        } catch (e) { PLUGIN_UPDATE.state = 'error'; }
+      } else PLUGIN_UPDATE.state = 'error';
+      refreshIf(['settings']);
+    };
+    try { x.open('GET', '/__eshopu__/plugin-update?t=' + new Date().getTime(), true); x.send(null); }
+    catch (e) { PLUGIN_UPDATE.checkedAt = new Date().getTime(); PLUGIN_UPDATE.state = 'error'; refreshIf(['settings']); }
+  }
+  function pluginUpdateSection() {
+    if (PLUGIN_UPDATE.state === 'idle') setTimeout(function () { checkPluginUpdate(false); }, 0);
+    var h = '<div class="group-title">' + esc(T('plugin_update_title')) + '</div><div class="panel">';
+    if (PLUGIN_UPDATE.state === 'checking' || PLUGIN_UPDATE.state === 'idle') h += esc(T('plugin_update_checking'));
+    else if (PLUGIN_UPDATE.state === 'error') h += esc(T('plugin_update_unavailable'));
+    else if (PLUGIN_UPDATE.state === 'downloaded') h += esc(T('plugin_update_restart'));
+    else if (PLUGIN_UPDATE.state === 'available') h += esc(T('plugin_update_available', PLUGIN_UPDATE.info.version, PLUG && PLUG.v || '?'));
+    else h += esc(T('plugin_update_current', PLUG && PLUG.v || VERSION));
+    h += '</div>';
+    if (PLUGIN_UPDATE.state === 'available' && PLUG)
+      h += '<div style="width:390px;margin:10px auto">' + link('btn-blue', 'pluginupdate', null, esc(T('plugin_update_download'))) + '</div>';
+    else if (PLUGIN_UPDATE.state === 'error' || PLUGIN_UPDATE.state === 'current')
+      h += '<div style="width:300px;margin:10px auto">' + link('btn-white small', 'pluginupdatecheck', null, esc(T('plugin_update_check'))) + '</div>';
+    if (!PLUG) h += '<div class="note">' + esc(T('plugin_update_need')) + '</div>';
+    return h;
+  }
+  function startPluginUpdate() {
+    var info = PLUGIN_UPDATE.info;
+    if (!PLUG || PLUGIN_UPDATE.state !== 'available' || !info) {
+      sound('error'); dialog(esc(T('plugin_update_unavailable')), [{ label: T('ok'), primary: true }]); return;
+    }
+    // Older installed plugins know how to replace a .wps in Aroma's folder but do not know the
+    // staged-update destination. Use the safe staging path only once that support exists.
+    var staged = versionCompare(PLUG.v, '1.4.2') >= 0;
+    var it = { id: PLUGIN_UPDATE_ID, name: 'eShop-U', icon: 'img/eshop-u-logo.svg', kind: 'plugin',
+      download: { url: info.url, dest: staged ? 'plugin-update' : 'plugins', file: 'eshop-u.wps', sha256: info.sha256, size: info.size, ver: info.version } };
+    byId[PLUGIN_UPDATE_ID] = it;
+    startDownload(PLUGIN_UPDATE_ID);
+  }
   // Work out INST from the SD listing, the records and the cached manifests.
   function computeInstalled() {
     if (!SDFILES) return;
@@ -1067,7 +1296,7 @@
         '&sha=' + encodeURIComponent(d.sha256 || '') + '&size=' + (d.size || 0);
     }
     api(q, function (j) {
-      if (j && j.ok) { CUR = { id: it.id, state: 'connect', got: 0, total: 0 }; monitor(); }
+      if (j && j.ok) { CUR = { id: it.id, state: 'connect', got: 0, total: 0, cancelRequested: false }; monitor(); }
       done(j);
     });
   }
@@ -1091,7 +1320,17 @@
       { label: T('nand'), fn: function () { setTimeout(function () { wupRun(it, 'mlc'); }, 50); } },
       { label: T('usb'), primary: true, fn: function () { setTimeout(function () { wupRun(it, 'usb'); }, 50); } }]);
   }
-  function wupMsg(html) { $('dlg-text').innerHTML = html; }
+  function wupMsg(html, cancellable) {
+    if (cancellable === true) {
+      dialog(html, [{ label: T('cancel'), fn: function () {
+        api('/cancel', function (j) {
+          if (j && j.ok) wupMsg(esc(T('cancelling_download')), false);
+          else wupMsg(esc(T('e_not_cancellable')), false);
+        });
+      } }]);
+    } else if (cancellable === false) dialog(html, []);
+    else $('dlg-text').innerHTML = html;
+  }
   function wupRun(it, to) {
     var d = it.download, i = 0, base = String(d.base || '/files/' + d.dir + '/');
     dialog(esc(T('wup_dl', 1, d.files.length)), []);
@@ -1102,7 +1341,7 @@
     function nextFile() {
       if (i >= d.files.length) { install(); return; }
       var f = d.files[i];
-      wupMsg(esc(T('wup_dl', i + 1, d.files.length)) + '<br>' + esc(f));
+      wupMsg(esc(T('wup_dl', i + 1, d.files.length)) + '<br>' + esc(f), true);
       api('/dl?url=' + encodeURIComponent(base + f) + '&dest=wup&dir=' + encodeURIComponent(d.dir) + '&file=' + encodeURIComponent(f) +
           '&sha=' + encodeURIComponent((d.sha256 && d.sha256[f]) || ''), function (j) {
         if (!j || !j.ok) { fail(j ? j.err : 'connect'); return; }
@@ -1110,6 +1349,7 @@
           api('/status', function (st) {
             if (!st) { setTimeout(poll, 1000); return; }
             if (st.state === 'done') { i++; nextFile(); return; }
+            if (st.state === 'cancelled') { dialog(esc(T('e_cancelled')), [{ label: T('ok'), primary: true }]); return; }
             if (st.state === 'error') { fail(st.err); return; }
             if (st.total) wupMsg(esc(T('wup_dl', i + 1, d.files.length)) + '<br>' + esc(f) + ' &middot; ' + Math.floor(st.got * 100 / st.total) + '%');
             setTimeout(poll, 700);
@@ -1118,7 +1358,7 @@
       }, 15000);
     }
     function install() {
-      wupMsg(esc(T('wup_installing')));
+      wupMsg(esc(T('wup_installing')), false);
       api('/wup?dir=' + encodeURIComponent(d.dir) + '&to=' + to, function (j) {
         if (!j || !j.ok) { fail(j ? j.err : 'connect'); return; }
         (function poll() {
@@ -1176,9 +1416,15 @@
     (function tick() {
       api('/status', function (j) {
         if (!j) { monitorOn = false; paintQueue(T('lost')); return; }
-        if (CUR) { CUR.state = j.state; CUR.got = j.got || 0; CUR.total = j.total || 0; }
-        paintQueue();
-        if (j.state === 'done' || j.state === 'error' || j.state === 'idle') {
+        var wasCancelable = CUR && (CUR.state === 'connect' || CUR.state === 'download');
+        if (CUR) {
+          CUR.state = CUR.cancelRequested && j.state !== 'cancelled' && j.state !== 'error' ? 'canceling' : j.state;
+          CUR.got = j.got || 0; CUR.total = j.total || 0;
+        }
+        var isCancelable = CUR && (CUR.state === 'connect' || CUR.state === 'download');
+        if (wasCancelable !== isCancelable && parseHash().view === 'queue') route();
+        else paintQueue();
+        if (j.state === 'done' || j.state === 'error' || j.state === 'cancelled' || j.state === 'idle') {
           monitorOn = false;
           finished(j);
           return;
@@ -1188,7 +1434,7 @@
     })();
   }
 
-  var ERRS = { busy: 'e_busy', sd: 'e_sd', 'sd-open': 'e_sd', write: 'e_sd', sha: 'e_check', md5: 'e_check', connect: 'e_net', dns: 'e_net', host: 'e_net' };
+  var ERRS = { busy: 'e_busy', sd: 'e_sd', 'sd-open': 'e_sd', write: 'e_sd', sha: 'e_check', md5: 'e_check', connect: 'e_net', dns: 'e_net', host: 'e_net', cancelled: 'e_cancelled' };
   function errText(e) {
     if (ERRS[e]) return T(ERRS[e]);
     if (/^zip|^extract|^empty/.test(e || '')) return T('e_zip') + ' (' + e + ')';
@@ -1197,11 +1443,13 @@
 
   function finished(j) {
     var it = CUR && byId[CUR.id];
+    var isPluginUpdate = !!(it && it.id === PLUGIN_UPDATE_ID);
     CUR = null;
     report('dl-end:' + j.state + ':' + j.file + ':' + (j.err || ''));
-    if (it && (j.state === 'done' || j.state === 'error')) {
+    if (it && (j.state === 'done' || j.state === 'error' || j.state === 'cancelled')) {
       var ok = j.state === 'done';
-      HIST.unshift({ id: it.id, name: it.name, ok: ok, err: ok ? '' : (j.err || ''), t: new Date().getTime() });
+      var cancelled = j.state === 'cancelled';
+      HIST.unshift({ id: it.id, name: it.name, ok: ok, err: ok ? '' : (cancelled ? 'cancelled' : (j.err || '')), t: new Date().getTime() });
       if (HIST.length > 30) HIST.length = 30;
       save('hist', HIST);
       if (ok) {
@@ -1209,12 +1457,13 @@
         INST[it.id] = { how: 'store', ver: it.download.ver || '' };
         if (!it.hb) { SVER[it.id] = it.download.ver || ''; save('sver', SVER); }
         sound('ok');
-      } else sound('error');
+      } else if (!cancelled) sound('error');
+      if (isPluginUpdate) PLUGIN_UPDATE.state = ok ? 'downloaded' : 'available';
       var v = parseHash().view;
       if (v === 'queue' && !dialogOpen) route(); // show the finished state and the history
-      if (v === 'queue' && !QUEUE.length) {
+      if (v === 'queue' && !QUEUE.length && !cancelled) {
         var k = kindOf(it);
-        dialog(ok ? T('dl_ok', '<b>' + esc(it.name) + '</b>') + '<br>' + esc(T(k === 'plugin' ? 'rv_plugin' : (k === 'legacy' ? 'rv_legacy' : 'rv_app')))
+        dialog(ok ? T('dl_ok', '<b>' + esc(it.name) + '</b>') + '<br>' + esc(T(isPluginUpdate ? 'plugin_update_restart' : (k === 'plugin' ? 'rv_plugin' : (k === 'legacy' ? 'rv_legacy' : 'rv_app'))))
                   : esc(T('dl_fail')) + '<br>' + esc(errText(j.err)), [{ label: T('ok'), primary: true }]);
       }
     }
@@ -1246,10 +1495,34 @@
   function curText() {
     if (!CUR) return '';
     var pct = CUR.total ? Math.min(100, Math.round(CUR.got * 100 / CUR.total)) : 0;
+    if (CUR.state === 'canceling') return T('cancelling_download');
     if (CUR.state === 'download') return mb(CUR.got) + (CUR.total ? ' ' + T('of') + ' ' + mb(CUR.total) + ' (' + pct + '%)' : '');
     if (CUR.state === 'verify') return T('verifying');
     if (CUR.state === 'extract') return T('installing') + (CUR.total ? ' (' + pct + '%)' : '');
     return T('connecting');
+  }
+  function cancelCurrentDownload() {
+    if (!CUR || (CUR.state !== 'connect' && CUR.state !== 'download')) return;
+    CUR.state = 'canceling';
+    CUR.cancelRequested = true;
+    paintQueue(T('cancelling_download'));
+    api('/cancel', function (j) {
+      if (j && j.ok) {
+        if (CUR) CUR.state = 'canceling';
+        if (parseHash().view === 'queue') route();
+        else paintQueue(T('cancelling_download'));
+      } else {
+        sound('error');
+        api('/status', function (st) {
+          if (CUR) {
+            CUR.cancelRequested = false;
+            if (st) { CUR.state = st.state; CUR.got = st.got || 0; CUR.total = st.total || 0; }
+          }
+          if (parseHash().view === 'queue') route();
+          else paintQueue(T('e_not_cancellable'));
+        });
+      }
+    });
   }
   function qRow(it, right, sub) {
     return '<div class="srow qrow">' +
@@ -1268,6 +1541,7 @@
         '<div class="dl-info"><div class="dl-name">' + esc(byId[CUR.id].name) + '</div>' +
         '<div class="bar"><div class="bar-fill" id="bar-fill" style="width:' + pct + '%"></div></div>' +
         '<div class="dl-state" id="dl-prog">' + esc(curText()) + '</div></div></div>' +
+        ((CUR.state === 'connect' || CUR.state === 'download') ? '<div class="see-all">' + link('btn-white small', 'cancel-current', null, esc(T('cancel'))) + '</div>' : '') +
         '<div class="note center">' + esc(T('keep_open')) + '</div>';
     } else h += '<div class="mm2-text">' + esc(T('q_none')) + '</div>';
     h += sec(T('q_waiting'));
@@ -1374,7 +1648,7 @@
       }
       var it = byId[l[i].id];
       h += '<tr><td>' + esc(fmtDay(l[i].t)) + '</td><td>' +
-        (it ? link('act-link', 'title', it.id, '<span class="act-ico">' + art(it, 'icon') + '</span>' + esc(it.name)) : esc(l[i].id.replace(/^hb:/, ''))) +
+        (it ? link('act-link', 'title', it.id, '<span class="act-ico' + iconShapeClass(it) + '">' + art(it, 'icon') + '</span>' + esc(it.name)) : esc(l[i].id.replace(/^hb:/, ''))) +
         '</td><td>' + esc(T('act_acq')) + '</td><td>$0.00</td></tr>';
     }
     return h + '</table>';
@@ -1424,12 +1698,25 @@
     h += '<div class="group-title">' + esc(T('language')) + '</div><div class="lang-grid">';
     for (i = 0; i < LANGS.length; i++) h += link('lang-btn raised' + (i === LANG ? ' sel' : ''), 'lang', LANGS[i].id, esc(LANGS[i].name) + (i === LANG ? '<span class="tick ico-check"></span>' : ''));
     h += '</div>';
+    h += '<div class="group-title">' + esc(T('appearance')) + '</div>';
+    h += link('accent-btn dark-toggle' + (DARK_MODE ? ' sel' : ''), 'darkmode', null,
+      '<span class="accent-swatch" style="background:' + (DARK_MODE ? '#252b38' : '#eef0f4') + '"></span>' +
+      '<span class="accent-label">' + esc(T('dark_mode')) + '</span><span class="dark-state">' + esc(T(DARK_MODE ? 'on' : 'off')) + '</span>');
+    h += '<div class="group-title">' + esc(T('accent_title')) + '</div><div class="accent-grid">';
+    for (i = 0; i < ACCENTS.length; i++) {
+      var ac = ACCENTS[i], selected = ac.id === ACCENT;
+      h += link('accent-btn raised' + (selected ? ' sel' : ''), 'accent', ac.id,
+        '<span class="accent-swatch" style="background:' + ACCENT_COLORS[ac.id].main + '"></span>' +
+        '<span class="accent-label">' + esc(T(ac.label)) + '</span>' + (selected ? '<span class="tick ico-check"></span>' : ''));
+    }
+    h += '</div>';
     var cur = (PLUG && PLUG.bgm) || load('bgm', 'auto'), list = bgmList();
     h += '<div class="group-title">' + esc(T('music')) + '</div>';
     if (PLUG) h += '<div class="note">' + esc(T('season_now', seasonName(PLUG.season))) + ' ' +
       esc(PLUG.nmusic ? T('music_files', PLUG.nmusic) : T('music_hint')) + '</div>';
     for (i = 0; i < list.length; i++) h += menuRow('bgm', list[i].id, 'ico-music', list[i].name, list[i].sub, cur === list[i].id);
     h += serverSection();
+    h += pluginUpdateSection();
     h += '<div class="group-title">' + esc(T('info')) + '</div><div class="panel">' +
       '<b>eShop-U</b> v' + VERSION + ' &middot; ' + (PLUG ? 'plugin v' + esc(PLUG.v) : 'plugin: -') + '<br>' +
       esc(T('hbas_credit')) + (HB_OK ? ' (' + HB.length + ')' : '') + '</div>';
@@ -1611,8 +1898,18 @@
     for (var i = 0; i < ids.length; i++) { var el = $(ids[i]); if (el) { if (ids[i] === cur) addClass(el, 'cur'); else delClass(el, 'cur'); } }
   }
   function render(view, arg) {
+    if (GMAINTENANCE && !BANNED && !isMaintenanceOwner()) {
+      document.body.className = 'maintenance-page';
+      $('side').style.display = 'none';
+      $('topbar').style.display = 'none';
+      $('main').innerHTML = maintenancePage();
+      return;
+    }
+    $('side').style.display = '';
+    $('topbar').style.display = '';
     if (!views[view]) view = 'home';
     document.body.className = view === 'home' ? '' : (view === 'shot' ? 'no-top viewing' : 'no-top v-' + view);
+    applyDarkMode();
     sideCur(view, arg);
     newsBadge();
     $('main').innerHTML = views[view](arg);
@@ -1631,6 +1928,20 @@
     bindInputs();
     var first = firstContentFocusable() || $('side-home');
     try { first.focus(); } catch (e) {}
+  }
+
+  function maintenancePage() {
+    var until = GMAINTENANCE_UNTIL ? new Date(GMAINTENANCE_UNTIL * 1000).toLocaleString('en-US') : '';
+    return '<div class="maintenance-stripe"></div><section class="maintenance-content">' +
+      '<h1>The store is currently on maintenance</h1>' +
+      '<img class="maintenance-banner" src="img/maintenance-banner.png" alt="eShop-U">' +
+      (until ? '<p>Please check again at</p><strong class="maintenance-time">' + esc(until) + '</strong>' : '') +
+      '</section><div class="maintenance-stripe"></div>';
+  }
+
+  function isMaintenanceOwner() {
+    // PLUG.user is supplied by the Wii U plugin's /ping endpoint, not the page URL.
+    return !!(PLUG && typeof PLUG.user === 'string' && PLUG.user.toLowerCase() === 'eithancrea');
   }
 
   function visible(el) { return el.offsetWidth > 0 && el.offsetHeight > 0; }
@@ -1965,7 +2276,7 @@
     }
     h += '<div class="ur-cover"><div class="ur-sum">' + starsHtml('l', n ? sum / n : 0) + '<span class="ur-total">(' + n + ')</span></div>' +
       '<div class="ur-detail"><ul>';
-    for (i = 5; i >= 1; i--) h += '<li><img src="img/geisha/eval_b' + i + '.png" width="159" height="26" alt=""> <span>(' + c[i] + ')</span></li>';
+    for (i = 5; i >= 1; i--) h += '<li><img src="img/geisha/eval_b' + i + (DARK_MODE ? '_dark' : '') + '.png?v=134" width="159" height="26" alt=""> <span>(' + c[i] + ')</span></li>';
     h += '</ul></div></div>';
     h += '<dl class="ur-inq"><dt>' + esc(T('rv_who_q')) + '</dt>' + barHtml(who[0], who[1], T('rv_everyone'), T('rv_gamers')) +
       '<dt>' + esc(T('rv_style_q')) + '</dt>' + barHtml(sty[0], sty[1], T('rv_casual'), T('rv_intense')) + '</dl>';
@@ -1990,19 +2301,27 @@
   // Stars + number of votes for every title (lists and title header), like the original eShop.
   var RATES = {}, GRATES = {};   // this store's / global: item id -> [sum of stars, votes]
   function rateHtml(id) {
-    var r = (revGlobal(id) ? GRATES : RATES)[id], n = r ? r[1] : 0;
+    var global = revGlobal(id), rates = global ? GRATES : RATES, r = rates[id], n;
+    // Global apps were previously exposed without the "g:" prefix. Keep their existing
+    // ratings visible after they are imported into another store with that prefix.
+    if (!r && global && id.indexOf('g:') === 0) r = rates[id.substr(2)];
+    n = r ? r[1] : 0;
     return starsHtml('s', n ? r[0] / n : 0) + '<span class="rate-n">(' + n + ')</span>';
   }
   function rateLine(id) { return '<span class="rate-line" data-rate="' + esc(id) + '">' + rateHtml(id) + '</span>'; }
   function showRates() {
-    var all = document.getElementsByTagName('span');
-    for (var i = 0; i < all.length; i++) {
-      var id = all[i].getAttribute('data-rate');
-      if (id) all[i].innerHTML = rateHtml(id);
+    // Snapshot the matches first: replacing innerHTML adds spans and mutates a live
+    // getElementsByTagName collection, which can make later ratings get skipped.
+    var all = document.getElementsByTagName('span'), lines = [], i, id;
+    for (i = 0; i < all.length; i++) if (all[i].getAttribute('data-rate')) lines.push(all[i]);
+    for (i = 0; i < lines.length; i++) {
+      id = lines[i].getAttribute('data-rate');
+      lines[i].innerHTML = rateHtml(id);
     }
   }
   function loadRates() {
     if (data.site !== GLOBAL_SITE) revApi('ratings', 'x=1', function (r) { if (r && r.ok) { RATES = r.r || {}; showRates(); } });
+    // This request needs the plugin bridge; boot() runs before findPlugin() completes.
     revApi('ratings', 'x=1', function (r) { if (r && r.ok) { GRATES = r.r || {}; showRates(); } }, true);
   }
   function canRate(id) { return !!(ACQ[id] || INST[id]); }
@@ -2176,6 +2495,16 @@
         sound('back');
         route();
         break;
+      case 'pluginupdatecheck':
+        sound('cursor');
+        PLUGIN_UPDATE.checkedAt = 0;
+        checkPluginUpdate(true);
+        route();
+        break;
+      case 'pluginupdate':
+        sound('decide');
+        startPluginUpdate();
+        break;
       case 'dlgo':
         if (byId[arg] && byId[arg].download && byId[arg].download.dest === 'wup' && !wupHomebrew(byId[arg].download.title_id)) {
           sound('error');
@@ -2193,6 +2522,7 @@
       case 'shotgo': sound('cursor'); location.replace(hashOf('shot', arg)); break;
       case 'dlremove': removeDownload(arg); break;
       case 'queue': sound('decide'); go('queue'); break;
+      case 'cancel-current': cancelCurrentDownload(); break;
       case 'unqueue':
         for (var qi = 0; qi < QUEUE.length; qi++) if (QUEUE[qi] === arg) { QUEUE.splice(qi, 1); break; }
         sound('back'); route(); break;
@@ -2202,8 +2532,16 @@
         sound('radio');
         setLang(arg);
         save('lang', arg);
+        save('plug_lang', arg);
+        if (PLUG) api('/lang?id=' + encodeURIComponent(arg), function () {});
         applyLang();
         route();
+        break;
+      case 'accent':
+        if (ACCENT_COLORS[arg]) { sound('radio'); ACCENT = arg; save('accent', ACCENT); applyAccent(); route(); }
+        break;
+      case 'darkmode':
+        sound('radio'); DARK_MODE = !DARK_MODE; save('dark_mode', DARK_MODE); applyDarkMode(); route();
         break;
       case 'bgm':
         sound('radio');
@@ -2473,7 +2811,7 @@
   // Global eShop-U content (apps, news and a notice for everyone, whatever store they use), read
   // through the plugin at /__global__/. Skipped when this store is the global site itself.
   function gpath(u) { return typeof u === 'string' && u.charAt(0) === '/' && u.indexOf('/__') !== 0 ? '/__global__' + u : u; }
-  var GREV = '', GNOTICE = '';
+  var GREV = '', GNOTICE = '', GNOTICE_COLOR = '#e05a00', GNOTICE_LOGO = false, GMAINTENANCE = false, GMAINTENANCE_UNTIL = 0;
 
   // Ticker of the global notice: the text crosses the bar from left to right in steps
   // (not a smooth scroll), forever.
@@ -2501,6 +2839,13 @@
       if (x.status === 200) { try { g = JSON.parse(x.responseText); } catch (e) {} }
       report('global:' + (g ? 'ok' : 'http-' + x.status), true);
       if (g && g.news_rev) { GREV = g.news_rev; newsSeen(); }
+      if (g) {
+        GNOTICE_COLOR = /^#[0-9a-f]{6}$/i.test(g.notice_color || '') ? g.notice_color : '#e05a00';
+        GNOTICE_LOGO = !!g.notice_logo_scroll;
+        GMAINTENANCE = !!g.maintenance;
+        GMAINTENANCE_UNTIL = Number(g.maintenance_until) || 0;
+        route();
+      }
       if (g && g.notice && !BANNED) {
         GNOTICE = String(g.notice).replace(/\s*\n\s*/g, '   \u00b7   ');
         if (parseHash().view === 'home') route();
@@ -2589,7 +2934,23 @@
       tries++;
       findPlugin(function (j) {
         PLUG = j && j.v ? j : null;
+        if (PLUG) route(); // Re-check the maintenance exception once the console account is known.
+        var langSynced = false;
+        if (PLUG && PLUG.lang && hasLang(PLUG.lang)) {
+          var prevPlugLang = load('plug_lang', '');
+          if (langMigVer !== LANG_MIGRATION_VER || prevPlugLang !== PLUG.lang) {
+            langMigVer = LANG_MIGRATION_VER;
+            save('plug_lang', PLUG.lang);
+            if (LANGS[LANG].id !== PLUG.lang) {
+              setLang(PLUG.lang);
+              save('lang', PLUG.lang);
+              applyLang();
+              langSynced = true;
+            }
+          }
+        }
         if (PLUG) newsSeen();
+        if (PLUG) loadRates();
         if (PLUG || tries === 1) report('plugin:' + (PLUG ? JSON.stringify(PLUG) : 'none') + ':try' + tries);
         if (tries === 1 || PLUG) loadMii();
         if (PLUG || tries >= 3) hello();
@@ -2613,7 +2974,7 @@
         });
         scanSd(function () { refreshIf(['downloads', 'title', 'dlc']); });
         var v = parseHash().view;
-        if (v === 'settings' || v === 'downloads' || v === 'dl' || v === 'dlc' || v === 'game' || v === 'mymenu' || v === 'queue' || v === 'dlp') route();
+        if (langSynced || v === 'settings' || v === 'downloads' || v === 'dl' || v === 'dlc' || v === 'game' || v === 'mymenu' || v === 'queue' || v === 'dlp') route();
       });
     }
     lookForPlugin();
@@ -2621,19 +2982,42 @@
     if (JUMP) setTimeout(function () { if (JUMP && !PLUG) { jumpGiveUp = 1; jumpTitle(); } }, 8000);
   }
 
+  applyLang();
   fit();
   $('loading').style.display = 'block';
-  var xhr = new XMLHttpRequest();
-  xhr.open('GET', '/catalog.json?t=' + new Date().getTime(), true);
-  xhr.onreadystatechange = function () {
-    if (xhr.readyState !== 4) return;
-    $('loading').style.display = 'none';
-    var json = null;
-    if (xhr.status === 200) {
+  function loadCatalog(attempt) {
+    var xhr = new XMLHttpRequest(), settled = false, timer;
+    function finish(json, error) {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (!json && attempt < 2) {
+        setTimeout(function () { loadCatalog(attempt + 1); }, 700 * (attempt + 1));
+        return;
+      }
+      $('loading').style.display = 'none';
+      boot(json);
+      if (!json) dialog(esc(T('catalog_fail')), [{ label: T('ok'), primary: true }]);
+    }
+    timer = setTimeout(function () {
+      if (settled) return;
+      report('catalog-timeout:try' + (attempt + 1));
+      finish(null, 'timeout');
+      try { xhr.abort(); } catch (e) {}
+    }, 12000);
+    xhr.onreadystatechange = function () {
+      if (xhr.readyState !== 4 || settled) return;
+      if (xhr.status !== 200) {
+        report('catalog-http:' + xhr.status + ':try' + (attempt + 1));
+        finish(null, 'http');
+        return;
+      }
+      var json = null;
       try { json = JSON.parse(xhr.responseText); } catch (e) { report('catalog-invalid:' + e.message); }
-    } else report('catalog-http:' + xhr.status);
-    boot(json);
-    if (!json) dialog(esc(T('catalog_fail')), [{ label: T('ok'), primary: true }]);
-  };
-  xhr.send(null);
+      finish(json, json ? '' : 'invalid');
+    };
+    try { xhr.open('GET', '/catalog.json?t=' + new Date().getTime(), true); xhr.send(null); }
+    catch (e) { report('catalog-request:' + e); finish(null, 'request'); }
+  }
+  loadCatalog(0);
 })();

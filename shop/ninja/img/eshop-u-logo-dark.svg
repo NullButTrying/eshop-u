@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 656 240" width="656" height="240">
+  <title>eShop-U</title>
+  <defs>
+    <!-- same flat orange to purple gradient as the icon -->
+    <linearGradient id="grad" gradientUnits="userSpaceOnUse" x1="44" y1="20" x2="212" y2="248">
+      <stop offset="0" stop-color="#FFA41B"/>
+      <stop offset="0.55" stop-color="#F2506E"/>
+      <stop offset="1" stop-color="#7C3AED"/>
+    </linearGradient>
+    <linearGradient id="egrad" gradientUnits="userSpaceOnUse" x1="36" y1="86" x2="112" y2="174">
+      <stop offset="0" stop-color="#FFA41B"/>
+      <stop offset="0.55" stop-color="#F2506E"/>
+      <stop offset="1" stop-color="#7C3AED"/>
+    </linearGradient>
+    <clipPath id="bagClip">
+      <path d="M70 70 H186 Q200 70 202 84 L212 180 Q213 196 197 196 H59 Q43 196 44 180 L54 84 Q56 70 70 70 Z"/>
+    </clipPath>
+  </defs>
+
+  <!-- Wordmark: flat strokes (no font needed). Baseline y=170, x-height 80, round bowls with flat cut ends. -->
+  <g fill="none" stroke-width="18" stroke-linecap="butt" stroke-linejoin="round">
+    <!-- tilted e -->
+    <path d="M40 130 H104 A32 31 0 1 0 96.5 150" stroke="url(#egrad)" transform="rotate(-20 72 130)"/>
+    <g stroke="#F4F6FA">
+      <!-- S -->
+      <path d="M188.2 71.8 A28 25.5 0 1 0 164 110 A30 25.5 0 1 1 138 148.3"/>
+      <!-- h -->
+      <path d="M226 50 V170 M226 125 A26 26 0 0 1 278 125 V170"/>
+      <!-- o -->
+      <ellipse cx="338" cy="130" rx="31" ry="31"/>
+      <!-- p -->
+      <path d="M400 90 V214"/>
+      <ellipse cx="430" cy="130" rx="30" ry="31"/>
+    </g>
+  </g>
+
+  <!-- icon: bag with the U coming out under it -->
+  <g transform="translate(460 21) scale(0.82)">
+    <path d="M92 86 V62 A36 36 0 0 1 164 62 V86" fill="none" stroke="url(#grad)" stroke-width="16"/>
+    <path d="M70 70 H186 Q200 70 202 84 L212 180 Q213 196 197 196 H59 Q43 196 44 180 L54 84 Q56 70 70 70 Z" fill="url(#grad)"/>
+    <path d="M94 112 V200 A34 34 0 0 0 162 200 V112" fill="none" stroke="url(#grad)" stroke-width="24"/>
+    <path d="M94 112 V200 A34 34 0 0 0 162 200 V112" fill="none" stroke="#FFFFFF" stroke-width="24" clip-path="url(#bagClip)"/>
+  </g>
+</svg>

@@ -32,6 +32,17 @@ static OSThread s_thread __attribute__((aligned(16)));
 static uint8_t *s_stack = nullptr;
 static volatile bool s_run = false, s_started = false;
 static volatile bool s_paused = false; // an applet (the eShop...) has the screen: no SD or network work
+static volatile bool s_sdBusy = false;
+
+static bool sd_work_begin() {
+    __atomic_store_n(&s_sdBusy, true, __ATOMIC_SEQ_CST);
+    if (s_paused || !s_run) {
+        __atomic_store_n(&s_sdBusy, false, __ATOMIC_SEQ_CST);
+        return false;
+    }
+    return true;
+}
+static void sd_work_end() { __atomic_store_n(&s_sdBusy, false, __ATOMIC_SEQ_CST); }
 
 static void led(bool on) {
     if (!s_pid) {
@@ -49,6 +60,7 @@ static void led(bool on) {
 
 static void load_seen() {
     if (s_seenLoaded) return;
+    if (!sd_work_begin()) return;
     FILE *f = fopen(SEEN_PATH, "r");
     if (f) {
         if (!fgets(s_seen, sizeof(s_seen), f)) s_seen[0] = '\0';
@@ -56,10 +68,11 @@ static void load_seen() {
         s_seen[strcspn(s_seen, "\r\n")] = '\0';
     }
     s_seenLoaded = true;
+    sd_work_end();
 }
 
 static void save_seen() {
-    if (!s_seenDirty) return;
+    if (!s_seenDirty || !sd_work_begin()) return;
     mkdir("fs:/vol/external01/wiiu/eshop-u", 0777);
     FILE *f = fopen(SEEN_PATH, "w");
     if (f) {
@@ -67,11 +80,12 @@ static void save_seen() {
         fclose(f);
         s_seenDirty = false;
     }
+    sd_work_end();
 }
 
 // Waits until s is readable (or writable) for at most ms, giving up early when stopping.
 static bool wait_sock(int s, bool rd, int ms) {
-    for (int t = 0; t < ms && s_run; t += 250) {
+    for (int t = 0; t < ms && s_run && !s_paused; t += 250) {
         nsysnet_fd_set fs;
         struct nsysnet_timeval tv = {0, 250000};
         NSYSNET_FD_ZERO(&fs);
@@ -134,7 +148,10 @@ static bool fetch_rev(char *out, size_t cap) {
 
 static int watch_main(int, const char **) {
     if (!s_lit[0]) led(false); // an older version left the slow pulse on: turn it off
-    load_seen();
+    while (s_run && !s_seenLoaded) {
+        load_seen();
+        if (!s_seenLoaded) OSSleepTicks(OSMillisecondsToTicks(250));
+    }
     save_seen();
     OSTime next = OSGetTime() + OSMillisecondsToTicks(FIRST_CHECK_MS);
     while (s_run) {
@@ -202,4 +219,12 @@ void news_mark_seen(const char *rev) {
     }
 }
 
-void news_watch_pause(bool paused) { s_paused = paused; }
+void news_watch_pause(bool paused) {
+    __atomic_store_n(&s_paused, paused, __ATOMIC_SEQ_CST);
+    if (paused) {
+        OSTime start = OSGetTime();
+        while (__atomic_load_n(&s_sdBusy, __ATOMIC_SEQ_CST) &&
+               OSTicksToMilliseconds(OSGetTime() - start) < 1000)
+            OSSleepTicks(OSMillisecondsToTicks(10));
+    }
+}

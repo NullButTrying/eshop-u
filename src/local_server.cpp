@@ -1,5 +1,6 @@
 #include "local_server.h"
 #include "config.h"
+#include "i18n.h"
 #include "news_watch.h"
 #include "assets.h"
 #include "https.h"
@@ -80,6 +81,16 @@ static void reply(int c, int code, const char *type, const void *body, int len) 
     if (len > 0) send_all(c, body, len);
 }
 
+static void reply_cached_asset(int c, const char *type, const void *body, int len) {
+    char h[320];
+    int n = snprintf(h, sizeof(h),
+                     "HTTP/1.0 200 OK\r\nContent-Type: %s\r\nContent-Length: %d\r\n"
+                     "Access-Control-Allow-Origin: *\r\nCache-Control: public, max-age=86400\r\nConnection: close\r\n\r\n",
+                     type, len);
+    send_all(c, h, n);
+    if (len > 0) send_all(c, body, len);
+}
+
 static void reply_json(int c, const char *json) { reply(c, 200, "application/json", json, (int) strlen(json)); }
 
 static int hexv(char ch) {
@@ -137,6 +148,11 @@ static char s_dlWupDir[40]; // dest "wup": sd:/install/<this>/
 
 static bool dest_path(const char *dest, const char *file, char *dirOut, int dirSize, char *pathOut, int pathSize) {
     if (!safe_name(file, 64)) return false;
+    if (strcmp(dest, "plugin-update") == 0 && strcmp(file, "eshop-u.wps") == 0) {
+        snprintf(dirOut, dirSize, "wiiu/eshop-u/update");
+        snprintf(pathOut, pathSize, "wiiu/eshop-u/update/eshop-u.wps");
+        return true;
+    }
     if (strcmp(dest, "wup") == 0) {
         if (!safe_name(s_dlWupDir, 32)) return false;
         if (!(ends_with(file, ".tmd") || ends_with(file, ".tik") || ends_with(file, ".cert") || ends_with(file, ".app") ||
@@ -158,21 +174,42 @@ static bool dest_path(const char *dest, const char *file, char *dirOut, int dirS
 // ---------------------------------------------------------------------------
 // Download (own thread, one at a time)
 // ---------------------------------------------------------------------------
-enum { DL_IDLE = 0, DL_CONNECT, DL_GET, DL_VERIFY, DL_DONE, DL_ERROR, DL_EXTRACT };
+enum { DL_IDLE = 0, DL_CONNECT, DL_GET, DL_VERIFY, DL_DONE, DL_ERROR, DL_EXTRACT, DL_CANCELING, DL_CANCELLED };
 // Homebrew App Store (https://hb-app.store): its Wii U CDN also answers plain HTTP.
 #define HBAS_HOST "wiiu.cdn.fortheusers.org"
 #define TMP_DIR_REL "wiiu/eshop-u/tmp"
 static volatile bool s_dlZip = false;
 static char s_dlPkg[72], s_dlVer[32], s_dlMd5[40];
 static volatile int s_dlState = DL_IDLE;
+static volatile int s_dlSocket = -1;
 static volatile uint32_t s_dlGot = 0, s_dlTotal = 0;
 static char s_dlErr[64];
 static char s_dlUrl[256], s_dlDest[16], s_dlFile[72], s_dlSha[72];
 static uint8_t s_chunk[0x10000] __attribute__((aligned(0x40)));
 
+static bool dl_canceling() { return s_dlState == DL_CANCELING; }
+
+static bool dl_transition(int from, int to) {
+    return __sync_val_compare_and_swap(&s_dlState, from, to) == from;
+}
+
+static void dl_close_socket() {
+    int s = __sync_lock_test_and_set(&s_dlSocket, -1);
+    if (s >= 0) RPLWRAP(socketclose)(s);
+}
+
 static void dl_fail(const char *msg) {
-    snprintf(s_dlErr, sizeof(s_dlErr), "%s", msg);
-    s_dlState = DL_ERROR;
+    int state = s_dlState;
+    if (state == DL_CANCELING) {
+        s_dlErr[0] = '\0';
+        dl_transition(DL_CANCELING, DL_CANCELLED);
+    } else {
+        snprintf(s_dlErr, sizeof(s_dlErr), "%s", msg);
+        if ((state == DL_CONNECT || state == DL_GET) && !dl_transition(state, DL_ERROR)) {
+            if (dl_transition(DL_CANCELING, DL_CANCELLED)) { s_dlErr[0] = '\0'; return; }
+        }
+        s_dlState = DL_ERROR;
+    }
 }
 
 static int dl_main(int, const char **) {
@@ -198,19 +235,24 @@ static int dl_main(int, const char **) {
         if (!he || !he->h_addr_list || !he->h_addr_list[0]) { dl_fail("dns"); return 0; }
         memcpy(&a.sin_addr, he->h_addr_list[0], 4);
     }
+    if (dl_canceling()) { dl_fail("cancelled"); return 0; }
     int s = RPLWRAP(socket)(AF_INET, SOCK_STREAM, IPPROTO_TCP);
     if (s < 0) { dl_fail("socket"); return 0; }
-    if (RPLWRAP(connect)(s, (struct sockaddr *) &a, sizeof(a)) < 0) { RPLWRAP(socketclose)(s); dl_fail("connect"); return 0; }
+    __sync_lock_test_and_set(&s_dlSocket, s);
+    if (dl_canceling()) { dl_close_socket(); dl_fail("cancelled"); return 0; }
+    if (RPLWRAP(connect)(s, (struct sockaddr *) &a, sizeof(a)) < 0) { dl_close_socket(); dl_fail("connect"); return 0; }
+    if (dl_canceling()) { dl_close_socket(); dl_fail("cancelled"); return 0; }
 
     char req[400];
     int rl = snprintf(req, sizeof(req), "GET %s HTTP/1.0\r\nHost: %s\r\nUser-Agent: eShop-U/12 (Wii U)\r\nConnection: close\r\n\r\n",
                       slash, hostport);
-    if (!send_all(s, req, rl)) { RPLWRAP(socketclose)(s); dl_fail("send"); return 0; }
+    if (!send_all(s, req, rl)) { dl_close_socket(); dl_fail("send"); return 0; }
 
     // Headers
-    s_dlState = DL_GET;
+    if (!dl_transition(DL_CONNECT, DL_GET)) { dl_close_socket(); dl_fail("cancelled"); return 0; }
     int have = 0, body = -1;
     while (have < (int) sizeof(s_chunk) - 1) {
+        if (dl_canceling()) break;
         int n = RPLWRAP(recv)(s, s_chunk + have, sizeof(s_chunk) - 1 - have, 0);
         if (n <= 0) break;
         have += n;
@@ -218,13 +260,14 @@ static int dl_main(int, const char **) {
         char *e = strstr((char *) s_chunk, "\r\n\r\n");
         if (e) { body = (int) (e - (char *) s_chunk) + 4; break; }
     }
-    if (body < 0) { RPLWRAP(socketclose)(s); dl_fail("http"); return 0; }
+    if (dl_canceling()) { dl_close_socket(); dl_fail("cancelled"); return 0; }
+    if (body < 0) { dl_close_socket(); dl_fail("http"); return 0; }
     int status = 0;
     sscanf((char *) s_chunk, "HTTP/%*d.%*d %d", &status);
     if (status != 200) {
-        RPLWRAP(socketclose)(s);
         snprintf(s_dlErr, sizeof(s_dlErr), "http %d", status);
-        s_dlState = DL_ERROR;
+        dl_close_socket();
+        if (!dl_transition(DL_GET, DL_ERROR)) dl_fail("cancelled");
         return 0;
     }
     const char *cl = strstr((char *) s_chunk, "Content-Length:");
@@ -235,12 +278,13 @@ static int dl_main(int, const char **) {
     if (s_dlZip) {
         snprintf(dir, sizeof(dir), "%s", TMP_DIR_REL);
         snprintf(rel, sizeof(rel), "%s/%s.zip", TMP_DIR_REL, s_dlPkg);
-    } else if (!dest_path(s_dlDest, s_dlFile, dir, sizeof(dir), rel, sizeof(rel))) { RPLWRAP(socketclose)(s); dl_fail("dest"); return 0; }
+    } else if (!dest_path(s_dlDest, s_dlFile, dir, sizeof(dir), rel, sizeof(rel))) { dl_close_socket(); dl_fail("dest"); return 0; }
     snprintf(part, sizeof(part), "%s.part", rel);
-    if (!sd_begin(s_dlSd)) { RPLWRAP(socketclose)(s); dl_fail("sd"); return 0; }
+    if (dl_canceling()) { dl_close_socket(); dl_fail("cancelled"); return 0; }
+    if (!sd_begin(s_dlSd)) { dl_close_socket(); dl_fail("sd"); return 0; }
     sd_mkdirs(s_dlSd, dir);
     FSFileHandle fh;
-    if (!sd_open_write(s_dlSd, part, &fh)) { sd_end(s_dlSd); RPLWRAP(socketclose)(s); dl_fail("sd-open"); return 0; }
+    if (!sd_open_write(s_dlSd, part, &fh)) { sd_end(s_dlSd); dl_close_socket(); dl_fail("sd-open"); return 0; }
 
     Sha256 sha;
     sha256_init(sha);
@@ -252,6 +296,7 @@ static int dl_main(int, const char **) {
     bool ok = true;
     for (;;) {
         int n = 0;
+        if (dl_canceling()) { ok = false; break; }
         if (s_closing) { ok = false; break; } // the eShop is closing: stop between chunks
         if (fill < (int) sizeof(s_chunk)) {
             n = RPLWRAP(recv)(s, s_chunk + fill, sizeof(s_chunk) - fill, 0);
@@ -266,10 +311,22 @@ static int dl_main(int, const char **) {
         }
         if (n <= 0) break;
     }
-    RPLWRAP(socketclose)(s);
+    dl_close_socket();
     sd_close(s_dlSd, fh);
 
-    s_dlState = DL_VERIFY;
+    if (dl_canceling()) {
+        sd_remove(s_dlSd, part);
+        sd_end(s_dlSd);
+        s_dlErr[0] = '\0';
+        s_dlState = DL_CANCELLED;
+        return 0;
+    }
+    if (!dl_transition(DL_GET, DL_VERIFY)) {
+        sd_remove(s_dlSd, part);
+        sd_end(s_dlSd);
+        dl_fail("cancelled");
+        return 0;
+    }
     char hex[65], mhex[33];
     sha256_hex(sha, hex);
     md5_hex(md5, mhex);
@@ -302,10 +359,11 @@ static int dl_main(int, const char **) {
 }
 
 static void handle_dl(int c, const char *q) {
-    if (s_dlState == DL_CONNECT || s_dlState == DL_GET || s_dlState == DL_VERIFY || s_dlState == DL_EXTRACT) {
+    if (s_dlState == DL_CONNECT || s_dlState == DL_GET || s_dlState == DL_VERIFY || s_dlState == DL_EXTRACT || s_dlState == DL_CANCELING) {
         reply_json(c, "{\"ok\":0,\"err\":\"busy\"}");
         return;
     }
+    dl_close_socket();
     char pkg[72];
     if (qparam(q, "pkg", pkg, sizeof(pkg))) {
         if (!safe_name(pkg, 64)) { reply_json(c, "{\"ok\":0,\"err\":\"params\"}"); return; }
@@ -377,11 +435,26 @@ static void handle_dl(int c, const char *q) {
 }
 
 static void handle_status(int c) {
-    static const char *names[] = {"idle", "connect", "download", "verify", "done", "error", "extract"};
+    static const char *names[] = {"idle", "connect", "download", "verify", "done", "error", "extract", "canceling", "cancelled"};
     char j[256];
     snprintf(j, sizeof(j), "{\"state\":\"%s\",\"got\":%u,\"total\":%u,\"file\":\"%s\",\"err\":\"%s\"}",
              names[s_dlState], (unsigned) s_dlGot, (unsigned) s_dlTotal, s_dlFile, s_dlErr);
     reply_json(c, j);
+}
+
+static void handle_cancel(int c) {
+    int state = s_dlState;
+    while (state == DL_CONNECT || state == DL_GET) {
+        if (__sync_val_compare_and_swap(&s_dlState, state, DL_CANCELING) == state) {
+            // Closing the active socket releases a blocked recv/connect; the download thread
+            // removes its .part file before reporting the terminal cancelled state.
+            dl_close_socket();
+            reply_json(c, "{\"ok\":1}");
+            return;
+        }
+        state = s_dlState;
+    }
+    reply_json(c, "{\"ok\":0,\"err\":\"not-cancellable\"}");
 }
 
 // ---------------------------------------------------------------------------
@@ -484,8 +557,31 @@ static void handle_bgm(int c, const char *q) {
     reply_json(c, ok ? "{\"ok\":1}" : "{\"ok\":0,\"err\":\"sd\"}");
 }
 
+static void handle_lang(int c, const char *q) {
+    char id[8];
+    if (!qparam(q, "id", id, sizeof(id))) { reply_json(c, "{\"ok\":0,\"err\":\"id\"}"); return; }
+    int li = lang_index(id);
+    if (li < 0) { reply_json(c, "{\"ok\":0,\"err\":\"id\"}"); return; }
+    const char *code = lang_code(li);
+    static char ini[0x1000], a[0x1100], b[0x1100];
+    bool ok = false;
+    if (sd_begin(s_srvSd)) {
+        int n = sd_read_small(s_srvSd, INI_REL, ini, sizeof(ini));
+        if (n < 0) ini[0] = '\0';
+        int m = ini_set(ini, "lang", code, a, sizeof(a));
+        if (m > 0) m = ini_set(a, "lang_ver", LANG_MIGRATION_VER, b, sizeof(b));
+        ok = m > 0 && sd_write_small(s_srvSd, INI_REL, b, m);
+        sd_end(s_srvSd);
+    }
+    if (ok) {
+        snprintf(g_cfg.lang, sizeof(g_cfg.lang), "%s", code);
+        snprintf(g_cfg.lang_ver, sizeof(g_cfg.lang_ver), "%s", LANG_MIGRATION_VER);
+    }
+    reply_json(c, ok ? "{\"ok\":1}" : "{\"ok\":0,\"err\":\"sd\"}");
+}
+
 static void handle_ping(int c) {
-    static char music[700], j[1024];
+    static char music[700], j[1280];
     int count = 0;
     music[0] = '\0';
     bool sd = sd_begin(s_srvSd);
@@ -494,8 +590,9 @@ static void handle_ping(int c) {
         sd_end(s_srvSd);
     }
     snprintf(j, sizeof(j),
-             "{\"v\":\"1.4.1\",\"server\":\"%s\",\"port\":%d,\"user\":\"%s\",\"proxy\":%d,\"sd\":%d,\"mount\":%d,\"mocha\":%d,\"bgm\":\"%s\",\"season\":\"%s\",\"music\":[%s],\"nmusic\":%d,\"dl\":%d,\"assets\":%d}",
-             g_cfg.host, g_cfg.port, s_user, s_proxy ? 1 : 0, sd ? 1 : 0, g_sd_mount_status, g_sd_mocha_status, g_cfg.bgm, season_now(), music, count, s_dlState, assets_count());
+             "{\"v\":\"1.4.2\",\"server\":\"%s\",\"port\":%d,\"user\":\"%s\",\"proxy\":%d,\"sd\":%d,\"mount\":%d,\"mocha\":%d,\"bgm\":\"%s\",\"lang\":\"%s\",\"clang\":\"%s\",\"season\":\"%s\",\"music\":[%s],\"nmusic\":%d,\"dl\":%d,\"assets\":%d}",
+             g_cfg.host, g_cfg.port, s_user, s_proxy ? 1 : 0, sd ? 1 : 0, g_sd_mount_status, g_sd_mocha_status, g_cfg.bgm,
+             lang_code(current_lang_idx()), console_lang_cached(), season_now(), music, count, s_dlState, assets_count());
     reply_json(c, j);
 }
 
@@ -614,7 +711,7 @@ static void handle_grev(int c, const char *what, const char *q) {
     int detail  = 0;
     int len     = http_get(REVIEWS_HOST, path, s_grevBuf, sizeof(s_grevBuf) - 1, &detail, grev_keep);
     static int s_logged = 0;
-    if (s_logged++ < 8) diag("reviews globales: %s -> %d (HTTP %d) en %d ms", what, len, detail,
+    if (s_logged++ < 8) diag("global reviews: %s -> %d (HTTP %d) in %d ms", what, len, detail,
                              (int) OSTicksToMilliseconds(OSGetTime() - s_grevStart));
     if (len <= 0 || s_grevBuf[0] != '{') { s_grevBusy = 0; reply_json(c, "{\"ok\":0,\"err\":\"net\"}"); return; }
     reply(c, 200, "application/json", s_grevBuf, len); // the JSON says ok or err
@@ -654,7 +751,7 @@ static int mii_post() {
     int len    = http_post(REVIEWS_HOST, path, hd, 54, t + off, (int) data, s_grevBuf, sizeof(s_grevBuf) - 1, &detail, grev_keep);
     bool ok    = len > 0 && s_grevBuf[0] == '{' && strstr((const char *) s_grevBuf, "\"ok\":1");
     if (len > 0) s_grevBuf[len] = 0;
-    diag("mii subido: %d (HTTP %d) %s en %d ms", len, detail, ok ? "ok" : len > 0 ? (const char *) s_grevBuf : "-",
+    diag("Mii uploaded: %d (HTTP %d) %s in %d ms", len, detail, ok ? "ok" : len > 0 ? (const char *) s_grevBuf : "-",
          (int) OSTicksToMilliseconds(OSGetTime() - t0));
     if (ok) s_miiSent = true;
     return len > 0 && s_grevBuf[0] == '{' ? len : (len > 0 ? -7 : len);
@@ -780,7 +877,7 @@ static void cache_step(const char *fmt, ...) {
     va_start(ap, fmt);
     vsnprintf(s_step, sizeof(s_step), fmt, ap);
     va_end(ap);
-    FILE *f = fopen(CACHE_FS "/estado.txt", "w");
+    FILE *f = fopen(CACHE_FS "/progress.txt", "w");
     if (f) { fputs(s_step, f); fputc('\n', f); fclose(f); }
 }
 
@@ -840,13 +937,18 @@ static int cache_main(int, const char **) {
     int result = 0;
     mkdir("fs:/vol/external01/wiiu/eshop-u", 0777);
     mkdir(CACHE_FS, 0777);
-    cache_step("1 lista de titulos");
+    struct stat oldProgress, newProgress;
+    if (stat(CACHE_FS "/estado.txt", &oldProgress) == 0) {
+        if (stat(CACHE_FS "/progress.txt", &newProgress) == 0) remove(CACHE_FS "/estado.txt");
+        else rename(CACHE_FS "/estado.txt", CACHE_FS "/progress.txt");
+    }
+    cache_step("1. Listing titles");
     struct stat first;
     bool firstRun = stat(CACHE_FS "/titles.json", &first) != 0;
-    if (firstRun) note("eShop-U: preparando la lista de juegos...");
+    if (firstRun) note("%s", tr(STR_NOTE_PREPARE));
     int h = MCP_Open();
     uint32_t count = 0;
-    if (h < 0) { cache_step("error MCP_Open %d", h); note_end("eShop-U: error al leer los juegos"); g_cache_result = -1; s_cacheBusy = false; return 0; }
+    if (h < 0) { cache_step("MCP_Open error %d", h); note_end("%s", tr(STR_NOTE_READ_ERR)); g_cache_result = -1; s_cacheBusy = false; return 0; }
     MCPError e = MCP_TitleListByAppType(h, MCP_APP_TYPE_GAME, &count, s_mcpList, sizeof(s_mcpList));
     uint32_t nu = 0, nd = 0;
     if (MCP_TitleListByAppType(h, MCP_APP_TYPE_GAME_UPDATE, &nu, s_extList, sizeof(s_extList)) < 0) nu = 0;
@@ -855,9 +957,9 @@ static int cache_main(int, const char **) {
     if (nu + nd > 400) nd = 400 - nu;
     s_extCount = nu + nd;
     MCP_Close(h);
-    if (e < 0) { cache_step("error MCP lista %d", e); note_end("eShop-U: error al leer los juegos"); g_cache_result = -2; s_cacheBusy = false; return 0; }
+    if (e < 0) { cache_step("MCP title list error %d", e); note_end("%s", tr(STR_NOTE_READ_ERR)); g_cache_result = -2; s_cacheBusy = false; return 0; }
     if (count > 300) count = 300;
-    cache_step("2 %u juegos, montando unidades", (unsigned) count);
+    cache_step("2. %u titles; mounting storage", (unsigned) count);
     bool mocha = Mocha_InitLibrary() == MOCHA_RESULT_SUCCESS;
     int mu = -99, mm = -99, mu2 = -99;
     if (mocha) {
@@ -865,7 +967,7 @@ static int cache_main(int, const char **) {
         mm  = Mocha_MountFS("eshopu_mlc", nullptr, "/vol/storage_mlc01");
         mu2 = Mocha_MountFS("eshopu_usb2", nullptr, "/vol/storage_usb02");
     }
-    cache_step("3 mocha=%d usb=%d mlc=%d", mocha ? 1 : 0, mu, mm);
+    cache_step("3. Mocha=%d USB=%d MLC=%d", mocha ? 1 : 0, mu, mm);
     int used = snprintf(s_cacheJson, sizeof(s_cacheJson), "{\"ok\":1,\"titles\":[");
     int icons = 0;
     for (uint32_t i = 0; i < count; i++) {
@@ -876,21 +978,27 @@ static int cache_main(int, const char **) {
         dev[10] = '\0';
         unsigned long long id = s_mcpList[i].titleId;
         if (mocha && title_dir(path, dir, sizeof(dir))) {
-            cache_step("4 juego %u/%u %s", (unsigned) i + 1, (unsigned) count, dir);
-            if (s_noteOn) note("eShop-U: leyendo juegos %u/%u", (unsigned) i + 1, (unsigned) count);
+            cache_step("4. Title %u/%u %s", (unsigned) i + 1, (unsigned) count, dir);
+            if (s_noteOn) note(tr(STR_NOTE_READING), (unsigned) i + 1, (unsigned) count);
             snprintf(p, sizeof(p), "%s/meta/meta.xml", dir);
             int n = read_file(p, s_meta, sizeof(s_meta) - 1);
             if (n > 0) {
                 s_meta[n] = 0;
                 const char *xml = (const char *) s_meta;
-                if (!meta_value(xml, "longname_es", name, sizeof(name))) meta_value(xml, "longname_en", name, sizeof(name));
-                if (!meta_value(xml, "publisher_es", pub, sizeof(pub))) meta_value(xml, "publisher_en", pub, sizeof(pub));
+                char lnTag[24], pubTag[24];
+                const char *lc = lang_code(current_lang_idx());
+                snprintf(lnTag, sizeof(lnTag), "longname_%s", lc);
+                snprintf(pubTag, sizeof(pubTag), "publisher_%s", lc);
+                if (!meta_value(xml, lnTag, name, sizeof(name)) && !meta_value(xml, "longname_en", name, sizeof(name)))
+                    meta_value(xml, "longname_es", name, sizeof(name));
+                if (!meta_value(xml, pubTag, pub, sizeof(pub)) && !meta_value(xml, "publisher_en", pub, sizeof(pub)))
+                    meta_value(xml, "publisher_es", pub, sizeof(pub));
             }
             snprintf(out, sizeof(out), "%s/%016llx.tga", CACHE_FS, id);
             struct stat st;
             if (stat(out, &st) != 0) {
                 snprintf(p, sizeof(p), "%s/meta/iconTex.tga", dir);
-                note("eShop-U: copiando iconos %u/%u", (unsigned) i + 1, (unsigned) count);
+                note(tr(STR_NOTE_ICONS), (unsigned) i + 1, (unsigned) count);
                 n = read_file(p, s_cacheBuf, sizeof(s_cacheBuf));
                 if (n > 18 && write_file(out, s_cacheBuf, n)) icons++;
             } else {
@@ -919,8 +1027,8 @@ static int cache_main(int, const char **) {
             memcpy(mp, s_mcpList[i].path, 56);
             mp[56] = '\0';
             if (!title_dir(mp, dir, sizeof(dir))) continue;
-            cache_step("6 tamano %u/%u", (unsigned) i + 1, (unsigned) count);
-            note("eShop-U: midiendo el tamano de los juegos %u/%u", (unsigned) i + 1, (unsigned) count);
+            cache_step("6. Measuring size %u/%u", (unsigned) i + 1, (unsigned) count);
+            note(tr(STR_NOTE_SIZES), (unsigned) i + 1, (unsigned) count);
             int len = snprintf(path, sizeof(path), "%s", dir);
             unsigned long long bytes = dir_size(path, len, sizeof(path), 0);
             if (!bytes) continue;
@@ -930,7 +1038,7 @@ static int cache_main(int, const char **) {
             fclose(f);
             measured++;
         }
-        cache_step("7 tamanos medidos: %d", measured);
+        cache_step("7. Measured sizes: %d", measured);
     }
     if (mocha) {
         if (mu == MOCHA_RESULT_SUCCESS) Mocha_UnmountFS("eshopu_usb");
@@ -938,9 +1046,9 @@ static int cache_main(int, const char **) {
         if (mu2 == MOCHA_RESULT_SUCCESS) Mocha_UnmountFS("eshopu_usb2");
         Mocha_DeInitLibrary();
     }
-    cache_step("5 listo: %d juegos, %d iconos", result, icons);
-    if (result >= 0) note_end("eShop-U: lista de juegos lista (%d)", result);
-    else note_end("eShop-U: no se pudo leer la lista de juegos");
+    cache_step("5. Ready: %d titles, %d icons", result, icons);
+    if (result >= 0) note_end(tr(STR_NOTE_LIST_READY), result);
+    else note_end("%s", tr(STR_NOTE_LIST_FAIL));
     g_cache_result = result;
     s_cacheBusy    = false;
     return 0;
@@ -1055,7 +1163,7 @@ static int wup_main(int, const char **) {
         if (mounted) Mocha_UnmountFS("eshopu_wup");
         return wup_fail("info");
     }
-    diag("wup: instalando %016llx en %s desde %s", tid, s_wupUsb ? "USB" : "memoria interna", s_wupPath);
+    diag("wup: installing %016llx to %s from %s", tid, s_wupUsb ? "USB" : "internal storage", s_wupPath);
     r = MCP_InstallTitleAsync(h, s_wupPath, &s_wupTitleInfo);
     if (r < 0) {
         diag("wup: install = %x", (unsigned) r);
@@ -1084,17 +1192,17 @@ static int wup_main(int, const char **) {
     MCP_Close(h);
     if (mounted) Mocha_UnmountFS("eshopu_wup");
     if (r < 0) {
-        diag("wup: titulo no instalado (%x)", (unsigned) r);
+        diag("wup: title not installed (%x)", (unsigned) r);
         return wup_fail("not-installed");
     }
-    diag("wup: instalado %016llx en %.10s", tid, ti.indexedDevice);
+    diag("wup: installed %016llx on %.10s", tid, ti.indexedDevice);
     s_wupState = WUP_DONE;
     return 0;
 }
 
 static void handle_wup(int c, const char *q) {
     if (s_wupState == WUP_CHECK || s_wupState == WUP_INSTALL) { reply_json(c, "{\"ok\":0,\"err\":\"busy\"}"); return; }
-    if (s_dlState == DL_CONNECT || s_dlState == DL_GET || s_dlState == DL_VERIFY || s_dlState == DL_EXTRACT) {
+    if (s_dlState == DL_CONNECT || s_dlState == DL_GET || s_dlState == DL_VERIFY || s_dlState == DL_EXTRACT || s_dlState == DL_CANCELING) {
         reply_json(c, "{\"ok\":0,\"err\":\"busy\"}");
         return;
     }
@@ -1248,7 +1356,7 @@ static void send_tga_as_bmp(int c, const uint8_t *t, size_t size) {
     char head[256];
     int n = snprintf(head, sizeof(head),
                      "HTTP/1.0 200 OK\r\nContent-Type: image/bmp\r\nContent-Length: %u\r\n"
-                     "Access-Control-Allow-Origin: *\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
+                     "Access-Control-Allow-Origin: *\r\nCache-Control: public, max-age=86400\r\nConnection: close\r\n\r\n",
                      (unsigned) (54 + data));
     send_all(c, head, n);
     send_all(c, hd, 54);
@@ -1303,7 +1411,7 @@ static bool upstream_addr(struct sockaddr_in *out) {
     OSUnlockMutex(&s_upMutex);
     if (ok) return true;
     struct sockaddr_in a;
-    if (!resolve(host, port, &a)) { diag("proxy: DNS fallo para %s", host); return false; }
+    if (!resolve(host, port, &a)) { diag("proxy: DNS lookup failed for %s", host); return false; }
     OSLockMutex(&s_upMutex);
     if (strcmp(host, g_cfg.host) == 0 && port == g_cfg.port) { s_up = a; s_upOk = true; }
     OSUnlockMutex(&s_upMutex);
@@ -1384,11 +1492,11 @@ static void proxy(int c, const char *raw, uint8_t *pbuf, int pbufSize, int mode 
     if (!conn) {
         RPLWRAP(socketclose)(s);
         if (hb) s_hbOk = false; else if (gl) s_glOk = false; else if (rv) s_rvOk = false; else s_upOk = false; // resolve again next time
-        if (trace) diag("proxy: no se pudo conectar (%s, %d ms)", hb ? HBAS_HOST : gl ? GLOBAL_HOST : rv ? REVIEWS_HOST : g_cfg.host, msConn);
+        if (trace) diag("proxy: connection failed (%s, %d ms)", hb ? HBAS_HOST : gl ? GLOBAL_HOST : rv ? REVIEWS_HOST : g_cfg.host, msConn);
         reply(c, 502, "text/plain", "connect", 7);
         return;
     }
-    if (trace) diag("proxy: %.*s -> direccion %d ms, conectado %d ms", (int) (te - t > 50 ? 50 : te - t), t, msAddr, msConn);
+    if (trace) diag("proxy: %.*s -> address %d ms, connected %d ms", (int) (te - t > 50 ? 50 : te - t), t, msAddr, msConn);
     char *o = (char *) pbuf;
     int n = 0, cap = pbufSize - 64;
     n += snprintf(o + n, cap - n, "GET %.*s HTTP/1.0\r\n", (int) (te - t), t);
@@ -1415,7 +1523,7 @@ static void proxy(int c, const char *raw, uint8_t *pbuf, int pbufSize, int mode 
     if (send_all(s, o, n)) {
         for (;;) {
             if (!wait_readable(s, 15000)) { // at most 15 s without data from the server
-                if (trace) diag("proxy: el servidor no responde (15 s)");
+                if (trace) diag("proxy: server did not respond (15 s)");
                 break;
             }
             int r = RPLWRAP(recv)(s, pbuf, pbufSize, 0);
@@ -1424,7 +1532,7 @@ static void proxy(int c, const char *raw, uint8_t *pbuf, int pbufSize, int mode 
         }
     }
     RPLWRAP(socketclose)(s);
-    if (++s_proxied <= 3) diag("proxy: %.*s servido en %d ms", (int) (te - t > 50 ? 50 : te - t), t,
+    if (++s_proxied <= 3) diag("proxy: %.*s served in %d ms", (int) (te - t > 50 ? 50 : te - t), t,
                                (int) OSTicksToMilliseconds(OSGetTime() - t0));
 }
 
@@ -1503,7 +1611,7 @@ static void handle_server(int c, const char *q) {
     g_cfg.port = port;
     s_upOk     = false;
     OSUnlockMutex(&s_upMutex);
-    diag("servidor de la tienda: %s:%d%s", host, port, ok ? "" : " (no se pudo guardar en el ini)");
+    diag("store server: %s:%d%s", host, port, ok ? "" : " (could not save to config)");
     reply_json(c, ok ? "{\"ok\":1}" : "{\"ok\":1,\"saved\":0}");
 }
 
@@ -1543,7 +1651,7 @@ static void handle(int c, int w) {
         // The original eShop images the console got for itself (assets.cpp), from memory.
         uint32_t alen = 0;
         const uint8_t *img = assets_find(path, &alen);
-        if (img) { reply(c, 200, "image/png", img, (int) alen); return; }
+        if (img) { reply_cached_asset(c, "image/png", img, (int) alen); return; }
         proxy(c, raw, s_pbuf[w], sizeof(s_pbuf[w]));
         return;
     }
@@ -1554,7 +1662,9 @@ static void handle(int c, int w) {
     if (strcmp(path, "/ping") == 0) handle_ping(c);
     else if (strcmp(path, "/mii.bmp") == 0) handle_mii(c);
     else if (strcmp(path, "/bgm") == 0) handle_bgm(c, q);
+    else if (strcmp(path, "/lang") == 0) handle_lang(c, q);
     else if (strcmp(path, "/dl") == 0) handle_dl(c, q);
+    else if (strcmp(path, "/cancel") == 0) handle_cancel(c);
     else if (strcmp(path, "/status") == 0) handle_status(c);
     else if (strcmp(path, "/installed") == 0) handle_installed(c, q, false);
     else if (strcmp(path, "/remove") == 0) handle_installed(c, q, true);
@@ -1649,14 +1759,14 @@ static void serve_loop(int slot, int gen, int ls) {
         int c = r > 0 ? RPLWRAP(accept)(ls, nullptr, nullptr) : -1;
         if (c >= 0) {
             bad = 0;
-            if (++s_requests <= 3) diag("servidor: peticion %d recibida (hilo %d)", s_requests, slot);
+            if (++s_requests <= 3) diag("server: request %d received (thread %d)", s_requests, slot);
             handle(c, slot);
             RPLWRAP(socketclose)(c);
             continue;
         }
         if (gen != s_gen || s_closing) break;
         static int s_acceptErr = 0;
-        if (s_acceptErr++ < 3) diag("servidor: accept fallo (%d) hilo %d", RPLWRAP(socketlasterr)(), slot);
+        if (s_acceptErr++ < 3) diag("server: accept failed (%d) thread %d", RPLWRAP(socketlasterr)(), slot);
         if (++bad >= 10) { // the socket library is gone: this launch is over
             g_srv_state = 0;
             break;
@@ -1709,7 +1819,7 @@ static void start_workers(int ls) {
     }
     if (set < 0) {
         g_srv_state = -4;
-        diag("servidor: los %d grupos de hilos siguen ocupados", NSETS);
+        diag("server: all %d thread groups are still busy", NSETS);
         return;
     }
     int gen = s_gen + 1;
@@ -1733,7 +1843,7 @@ static void start_workers(int ls) {
         }
     }
     g_srv_state = made ? 1 : -3;
-    diag("servidor: %d hilos nuevos (grupo %d, generacion %d, instancia %u) en 127.0.0.1:%d", made, set, gen,
+    diag("server: %d new threads (group %d, generation %d, instance %u) on 127.0.0.1:%d", made, set, gen,
          (unsigned) g_es_instance, s_port);
 }
 
@@ -1742,14 +1852,14 @@ static int srv_main(int, const char **) {
     int one = 1;
     struct sockaddr_in a;
     int ls = RPLWRAP(socket)(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-    if (ls < 0) { g_srv_state = -1; diag("servidor: socket() fallo (%d)", RPLWRAP(socketlasterr)()); return 0; }
+    if (ls < 0) { g_srv_state = -1; diag("server: socket() failed (%d)", RPLWRAP(socketlasterr)()); return 0; }
     RPLWRAP(setsockopt)(ls, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
     memset(&a, 0, sizeof(a));
     a.sin_family      = AF_INET;
     a.sin_port        = htons(LOCAL_PORT);
     a.sin_addr.s_addr = htonl(INADDR_ANY);
     if (RPLWRAP(bind)(ls, (struct sockaddr *) &a, sizeof(a)) < 0 || RPLWRAP(listen)(ls, 4) < 0) {
-        diag("servidor: bind/listen en %d fallo (%d)", LOCAL_PORT, RPLWRAP(socketlasterr)());
+        diag("server: bind/listen on %d failed (%d)", LOCAL_PORT, RPLWRAP(socketlasterr)());
         RPLWRAP(socketclose)(ls);
         g_srv_state = -2;
         return 0;
@@ -1781,7 +1891,7 @@ static void close_listen() {
 
 static int open_port(int port) {
     int ls = RPLWRAP(socket)(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-    if (ls < 0) { diag("proxy: socket() fallo (%d)", RPLWRAP(socketlasterr)()); return -2; }
+    if (ls < 0) { diag("proxy: socket() failed (%d)", RPLWRAP(socketlasterr)()); return -2; }
     int one = 1;
     RPLWRAP(setsockopt)(ls, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
     struct sockaddr_in a;
@@ -1790,7 +1900,7 @@ static int open_port(int port) {
     a.sin_port        = htons(port);
     a.sin_addr.s_addr = htonl(INADDR_LOOPBACK); // only the console itself
     if (RPLWRAP(bind)(ls, (struct sockaddr *) &a, sizeof(a)) < 0 || RPLWRAP(listen)(ls, 16) < 0) {
-        diag("proxy: 127.0.0.1:%d ocupado (%d)", port, RPLWRAP(socketlasterr)());
+        diag("proxy: 127.0.0.1:%d is busy (%d)", port, RPLWRAP(socketlasterr)());
         RPLWRAP(socketclose)(ls);
         return -1;
     }
@@ -1816,11 +1926,11 @@ static int open_proxy_ports(bool enable, int onlyPort) {
         s_lsockInst = g_es_instance;
         s_port      = port;
         s_proxy     = true;
-        diag("proxy: 127.0.0.1:%d listo (%u ms, instancia %u)", port, (unsigned) OSTicksToMilliseconds(OSGetTime() - t0),
+    diag("proxy: 127.0.0.1:%d ready (%u ms, instance %u)", port, (unsigned) OSTicksToMilliseconds(OSGetTime() - t0),
              (unsigned) g_es_instance);
         return port;
     }
-    diag("proxy: ningun puerto libre");
+    diag("proxy: no free port available");
     return 0;
 }
 
@@ -1834,18 +1944,18 @@ void local_server_start() {
     socket_lib_init(); // already done by the applet; harmless
     s_requests = 0;
     s_closing  = false;
-    if (s_dlState != DL_DONE && s_dlState != DL_ERROR) s_dlState = DL_IDLE; // a download cut by closing the eShop
+    if (s_dlState != DL_DONE && s_dlState != DL_ERROR && s_dlState != DL_CANCELLED) s_dlState = DL_IDLE; // a download cut by closing the eShop
     if (s_spState == 2) s_spState = 0; // measure again on this launch (when a WUP page asks)
     if (s_lsock >= 0 && s_lsockInst == g_es_instance) { // proxy mode: the socket is open already
         start_workers(s_lsock);
         return;
     }
-    if (free_set() < 0) { g_srv_state = -4; diag("servidor: hilos ocupados"); return; }
+    if (free_set() < 0) { g_srv_state = -4; diag("server: threads are busy"); return; }
     if (!start_thread(&s_srvThread, s_srvStack, sizeof(s_srvStack), srv_main, "eShop-U server")) {
         g_srv_state = -3;
-        diag("servidor: OSCreateThread fallo");
+        diag("server: OSCreateThread failed");
     } else {
-        diag("servidor: hilo creado");
+        diag("server: thread created");
     }
 }
 
@@ -1858,7 +1968,7 @@ void local_server_heal(int port) {
         return;
     }
     if (!local_server_alive()) {
-        diag("servidor: la pagina conecta a 127.0.0.1:%d y no hay servidor: se arranca ahora", port);
+        diag("server: page connected to 127.0.0.1:%d with no server; starting now", port);
         if (open_proxy_ports(true, port) > 0) local_server_start();
     }
     __atomic_store_n(&s_healing, 0, __ATOMIC_SEQ_CST);
@@ -1869,6 +1979,7 @@ void local_server_closing() {
     s_closing   = true;
     s_gen       = s_gen + 1;
     g_srv_state = 0;
+    dl_close_socket();
     close_listen();
 }
 
@@ -1885,9 +1996,10 @@ void local_server_on_applet_closed() {
     g_srv_state = 0;
     s_healing   = 0;
     for (int i = 0; i < NSLOTS; i++) s_wLive[i] = false;
-    if (s_dlState != DL_DONE && s_dlState != DL_ERROR && s_dlState != DL_IDLE) {
+    if (s_dlState != DL_DONE && s_dlState != DL_ERROR && s_dlState != DL_IDLE && s_dlState != DL_CANCELLED) {
         snprintf(s_dlErr, sizeof(s_dlErr), "cerrado");
-        s_dlState = DL_ERROR; // a download cut by closing the eShop
+        if (s_dlState == DL_CANCELING) { s_dlErr[0] = '\0'; s_dlState = DL_CANCELLED; }
+        else s_dlState = DL_ERROR; // a download cut by closing the eShop
     }
     if (s_spState == 1) s_spState = 0;
     if (s_wupState == WUP_CHECK || s_wupState == WUP_INSTALL) s_wupState = WUP_ERROR;

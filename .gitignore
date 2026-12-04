@@ -21,6 +21,9 @@ shop_cache/
 # Nintendo images: each user downloads them with tools/get_assets.py (not redistributed)
 shop/ninja/img/geisha/*.png
 !shop/ninja/img/geisha/cc_*.png
+!shop/ninja/img/geisha/menu-*.png
+!shop/ninja/img/geisha/top-*.png
+!shop/ninja/img/geisha/pagination-*.png
 shop/ninja/img/native/*.png
 native_assets/
 

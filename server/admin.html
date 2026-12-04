@@ -1,9 +1,9 @@
 <!DOCTYPE html>
-<html lang="es">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>eShop-U · Administración</title>
+<title>eShop-U · Admin</title>
 <style>
   :root { --bg:#f4f5f7; --card:#fff; --ink:#1d2330; --muted:#677084; --line:#e1e4ea; --accent:#f7891e; --accent2:#d96f08; --bad:#c9342f; --ok:#2e8b57; }
   * { box-sizing: border-box; }
@@ -35,7 +35,11 @@
   .apps { display:grid; grid-template-columns:repeat(auto-fill,minmax(240px,1fr)); gap:12px; }
   .app { display:flex; gap:10px; border:1px solid var(--line); border-radius:10px; padding:10px; background:#fff; cursor:pointer; }
   .app img, .app .ph { width:64px; height:64px; border-radius:8px; object-fit:cover; background:#eef0f4; flex:none; }
+  .app img.icon-wide { width:96px; height:56px; object-fit:contain; }
   .shots { display:flex; gap:8px; flex-wrap:wrap; margin-top:6px; } .shots img { height:60px; border-radius:6px; }
+  .shots img.icon-preview { width:72px; height:72px; object-fit:contain; background:#eef0f4; }
+  .shots img.icon-preview.icon-wide { width:122px; height:72px; }
+  .image-guide { margin:4px 0 12px; font-size:12px; line-height:1.5; }
   .login { max-width:380px; margin:12vh auto; }
   .toast { position:fixed; right:20px; bottom:20px; background:#1d2330; color:#fff; padding:10px 16px; border-radius:8px; opacity:0; transition:.2s; }
   .toast.on { opacity:1; }
@@ -68,7 +72,7 @@ async function upload(id, kind, file) {
   const r = await fetch(`/admin/api/upload?id=${encodeURIComponent(id)}&kind=${kind}&name=${encodeURIComponent(name)}`,
     { method: "POST", headers: { "X-Admin": TOKEN }, body: file });
   const j = await r.json().catch(() => ({ ok: 0, err: "HTTP " + r.status }));
-  if (!j.ok) throw new Error(j.err || "Error al subir");
+  if (!j.ok) throw new Error(j.err || "Upload failed");
   return j;
 }
 function toast(msg) { const t = $("#toast"); t.textContent = msg; t.classList.add("on"); clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove("on"), 2500); }
@@ -78,30 +82,30 @@ async function act(fn, ok) { try { await fn(); if (ok) toast(ok); } catch (e) { 
 async function start() {
   const s = await (await fetch("/admin/api/state", { headers: { "X-Admin": TOKEN } })).json();
   MODE = s.mode || "server"; SITE = s.site || "";
-  if (MODE === "global") document.title = "eShop-U · Admin global";
+  if (MODE === "global") document.title = "eShop-U · Global Admin";
   if (s.logged) return shell();
   const setup = s.setup;
-  $("#app").innerHTML = `<div class="card login"><h2>eShop-U · Administración</h2>
-    ${setup && !s.local ? `<p>Crea la contraseña abriendo <b>http://localhost/admin</b> en el PC del servidor.</p>` : `
-    <p class="muted">${setup ? "Primera vez: crea la contraseña del administrador (mínimo 8 caracteres)." : "Introduce la contraseña del administrador."}</p>
-    <form id="f"><label>Contraseña</label><input type="password" id="pw" autocomplete="${setup ? "new-password" : "current-password"}" autofocus>
-    ${setup ? `<label>Repetir contraseña</label><input type="password" id="pw2" autocomplete="new-password">` : ""}
-    <p><button class="pri">${setup ? "Crear y entrar" : "Entrar"}</button></p><div class="err" id="e"></div></form>`}</div>`;
+  $("#app").innerHTML = `<div class="card login"><h2>eShop-U · Admin</h2>
+    ${setup && !s.local ? `<p>Create the password by opening <b>http://localhost/admin</b> on the server PC.</p>` : `
+    <p class="muted">${setup ? "First time: create the admin password (at least 8 characters)." : "Enter the admin password."}</p>
+    <form id="f"><label>Password</label><input type="password" id="pw" autocomplete="${setup ? "new-password" : "current-password"}" autofocus>
+    ${setup ? `<label>Repeat password</label><input type="password" id="pw2" autocomplete="new-password">` : ""}
+    <p><button class="pri">${setup ? "Create and sign in" : "Sign in"}</button></p><div class="err" id="e"></div></form>`}</div>`;
   const f = $("#f");
   if (f) f.onsubmit = async ev => {
     ev.preventDefault();
-    if (setup && $("#pw").value !== $("#pw2").value) { $("#e").textContent = "Las contraseñas no coinciden."; return; }
+    if (setup && $("#pw").value !== $("#pw2").value) { $("#e").textContent = "Passwords do not match."; return; }
     try { const j = await api(setup ? "setup" : "login", { password: $("#pw").value }); TOKEN = j.token; sessionStorage.setItem("eshopu-admin", TOKEN); shell(); }
     catch (e) { $("#e").textContent = e.message; }
   };
 }
 
-const TABS_SERVER = [["overview", "Resumen"], ["users", "Usuarios"], ["items", "Programas"], ["news", "Noticias"], ["reviews", "Reseñas"], ["store", "Tienda"]];
-const TABS_GLOBAL = [["overview", "Resumen"], ["items", "Programas globales"], ["news", "Noticias globales"], ["store", "Tienda por defecto"], ["publish", "Publicar"]];
+const TABS_SERVER = [["overview", "Overview"], ["users", "Users"], ["items", "Apps"], ["news", "News"], ["reviews", "Reviews"], ["store", "Store"]];
+const TABS_GLOBAL = [["overview", "Overview"], ["items", "Global apps"], ["news", "Global news"], ["store", "Default store"], ["publish", "Publish"]];
 function shell() {
   const TABS = MODE === "global" ? TABS_GLOBAL : TABS_SERVER;
-  $("#app").innerHTML = `<header><b>eShop-<span>U</span> ${MODE === "global" ? "admin global" : "admin"}</b><nav>${TABS.map(([k, l]) => `<a data-t="${k}">${l}</a>`).join("")}</nav>
-    <div class="sp"></div><button id="out">Salir</button></header><main id="main"></main>`;
+  $("#app").innerHTML = `<header><b>eShop-<span>U</span> ${MODE === "global" ? "global admin" : "admin"}</b><nav>${TABS.map(([k, l]) => `<a data-t="${k}">${l}</a>`).join("")}</nav>
+    <div class="sp"></div><button id="out">Sign out</button></header><main id="main"></main>`;
   document.querySelectorAll("nav a").forEach(a => a.onclick = () => go(a.dataset.t));
   $("#out").onclick = () => { TOKEN = ""; sessionStorage.removeItem("eshopu-admin"); start(); };
   go(TAB);
@@ -109,7 +113,7 @@ function shell() {
 function go(t) {
   TAB = t;
   document.querySelectorAll("nav a").forEach(a => a.classList.toggle("on", a.dataset.t === t));
-  $("#main").innerHTML = `<p class="muted">Cargando…</p>`;
+  $("#main").innerHTML = `<p class="muted">Loading…</p>`;
   VIEWS[t]().catch(e => { if (e.message !== "login") $("#main").innerHTML = `<div class="card err">${esc(e.message)}</div>`; });
 }
 
@@ -119,9 +123,9 @@ function showStatus(st) {
   if (!el) return;
   el.className = "";
   el.innerHTML = st.online
-    ? `<span class="pill ok">En línea en surge</span> ${st.current ? `<span class="pill ok">Al día</span>` : `<span class="pill bad">Hay cambios sin publicar</span>`}
-       <p class="muted">${esc(st.url)} · HTTP ${esc(st.code)}${st.server ? " · servidor " + esc(st.server) : ""} · ${st.apps} programas · ${st.news} noticias</p>`
-    : `<span class="pill bad">No está en línea</span> <span class="muted">${esc(st.err || "La respuesta no es de este sitio.")}</span>`;
+    ? `<span class="pill ok">Online on Surge</span> ${st.current ? `<span class="pill ok">Up to date</span>` : `<span class="pill bad">Unpublished changes</span>`}
+       <p class="muted">${esc(st.url)} · HTTP ${esc(st.code)}${st.server ? " · server " + esc(st.server) : ""} · ${st.apps} apps · ${st.news} news</p>`
+    : `<span class="pill bad">Offline</span> <span class="muted">${esc(st.err || "The response is not from this site.")}</span>`;
 }
 async function siteStatus() {
   try { showStatus(await api("site")); } catch (e) { if (e.message !== "login") showStatus({ online: false, err: e.message }); }
@@ -134,124 +138,134 @@ const VIEWS = {
     const tile = (n, l) => `<div class="tile"><div class="n">${n}</div><div class="l">${l}</div></div>`;
     if (MODE === "global") {
       $("#main").innerHTML = `<div class="card"><h2>${esc(j.title)} <span class="pill">global</span></h2>
-        <p class="muted">Lo que publiques aquí lo ven <b>todos</b> los usuarios de eShop-U: es la tienda por defecto del plugin
-        (<b>http://${esc(SITE)}</b>) y sus programas, noticias y aviso se añaden también a cualquier otra tienda.
-        Cada dueño de servidor administra el suyo en su propio /admin.</p>
-        ${j.notice ? `<p><span class="pill">Aviso global activo</span> ${esc(j.notice)}</p>` : ""}
-        <div class="tiles"><div class="tile"><div class="n">${j.apps}</div><div class="l">programas</div></div>
-        <div class="tile"><div class="n">${j.news}</div><div class="l">noticias</div></div></div>
-        <p>Los cambios no llegan a las consolas hasta que pulses <b>Publicar</b>.</p></div>
-        <div class="card"><h3>Estado en surge</h3><div id="sstat" class="muted">Comprobando http://${esc(SITE)}…</div></div>`;
+        <p class="muted">Content published here is visible to <b>all</b> eShop-U users: this is the plugin's default store
+        (<b>http://${esc(SITE)}</b>), and its apps, news, and notice are also added to every other store.
+        Each server owner manages their own store at its /admin page.</p>
+        ${j.notice ? `<p><span class="pill">Global notice active</span> ${esc(j.notice)}</p>` : ""}
+        <div class="tiles"><div class="tile"><div class="n">${j.apps}</div><div class="l">apps</div></div>
+        <div class="tile"><div class="n">${j.news}</div><div class="l">news</div></div></div>
+        <p>Changes will not reach consoles until you click <b>Publish</b>.</p></div>
+        <div class="card"><h3>Surge status</h3><div id="sstat" class="muted">Checking http://${esc(SITE)}…</div></div>`;
       siteStatus();
       return;
     }
     $("#main").innerHTML = `<div class="card"><h2>${esc(j.title)}</h2>
-      ${j.notice ? `<p><span class="pill">Aviso activo</span> ${esc(j.notice)}</p>` : ""}
-      <div class="tiles">${tile(j.users, "usuarios")}${tile(j.today, "activos hoy")}${tile(j.banned, "bloqueados")}
-      ${tile(j.apps, "programas")}${tile(j.downloads, "descargas")}${tile(j.reviews, "reseñas")}${tile(j.news, "noticias")}</div></div>
-      <div class="card"><h3>Últimas descargas</h3>${j.log.length ? `<table><tr><th>Cuándo</th><th>Archivo</th><th>Consola</th></tr>
-      ${j.log.map(l => `<tr><td>${when(l.t)}</td><td>${esc(l.file)}</td><td>${esc(l.ip)}</td></tr>`).join("")}</table>` : `<p class="muted">Todavía no hay descargas.</p>`}</div>`;
+      ${j.notice ? `<p><span class="pill">Active notice</span> ${esc(j.notice)}</p>` : ""}
+      <div class="tiles">${tile(j.users, "users")}${tile(j.today, "active today")}${tile(j.banned, "blocked")}
+      ${tile(j.apps, "apps")}${tile(j.downloads, "downloads")}${tile(j.reviews, "reviews")}${tile(j.news, "news")}</div></div>
+      <div class="card"><h3>Recent downloads</h3>${j.log.length ? `<table><tr><th>When</th><th>File</th><th>Console</th></tr>
+      ${j.log.map(l => `<tr><td>${when(l.t)}</td><td>${esc(l.file)}</td><td>${esc(l.ip)}</td></tr>`).join("")}</table>` : `<p class="muted">No downloads yet.</p>`}</div>`;
   },
 
   async users() {
     const j = await api("users");
-    $("#main").innerHTML = `<div class="card"><h2>Usuarios (${j.users.length})</h2>
-      <p class="muted">Cada consola que abre la tienda. Bloquear impide usar la tienda y escribir reseñas.</p>
-      ${j.users.length ? `<table><tr><th>Usuario</th><th>Consola</th><th>Visitas</th><th>Última vez</th><th>Estado</th><th></th></tr>
-      ${j.users.map(u => `<tr><td><b>${esc(u.name || u.user || "Sin nombre")}</b><br><span class="muted">${esc(u.user || "")}${u.pid ? " · PID " + esc(u.pid) : ""}</span></td>
-        <td>${esc(u.ip)}<br><span class="muted">${esc(u.lang || "")} · v${esc(u.ver || "?")}</span></td><td>${u.visits || 0}<br><span class="muted">${u.reviews} reseñas</span></td>
-        <td>${when(u.last)}<br><span class="muted">desde ${when(u.first)}</span></td>
-        <td>${u.banned ? `<span class="pill bad">Bloqueado${u.ban_ip ? " (IP)" : ""}</span>${u.ban_reason ? `<br><span class="muted">${esc(u.ban_reason)}</span>` : ""}` : `<span class="pill ok">Activo</span>`}</td>
-        <td class="flex">${u.banned ? `<button data-unban="${esc(u.key)}">Desbloquear</button>` : `<button class="bad" data-ban="${esc(u.key)}">Bloquear</button>`}
-          <button data-del="${esc(u.key)}">Olvidar</button></td></tr>`).join("")}</table>` : `<p class="muted">Nadie ha abierto la tienda todavía.</p>`}</div>`;
+    $("#main").innerHTML = `<div class="card"><h2>Users (${j.users.length})</h2>
+      <p class="muted">Each console that opens the store. Blocking prevents a user from using the store or writing reviews.</p>
+      ${j.users.length ? `<table><tr><th>User</th><th>Console</th><th>Visits</th><th>Last seen</th><th>Status</th><th></th></tr>
+      ${j.users.map(u => `<tr><td><b>${esc(u.name || u.user || "Unnamed")}</b><br><span class="muted">${esc(u.user || "")}${u.pid ? " · PID " + esc(u.pid) : ""}</span></td>
+        <td>${esc(u.ip)}<br><span class="muted">${esc(u.lang || "")} · v${esc(u.ver || "?")}</span></td><td>${u.visits || 0}<br><span class="muted">${u.reviews} reviews</span></td>
+        <td>${when(u.last)}<br><span class="muted">since ${when(u.first)}</span></td>
+        <td>${u.banned ? `<span class="pill bad">Blocked${u.ban_ip ? " (IP)" : ""}</span>${u.ban_reason ? `<br><span class="muted">${esc(u.ban_reason)}</span>` : ""}` : `<span class="pill ok">Active</span>`}</td>
+        <td class="flex">${u.banned ? `<button data-unban="${esc(u.key)}">Unblock</button>` : `<button class="bad" data-ban="${esc(u.key)}">Block</button>`}
+          <button data-del="${esc(u.key)}">Forget</button></td></tr>`).join("")}</table>` : `<p class="muted">No one has opened the store yet.</p>`}</div>`;
     document.querySelectorAll("[data-ban]").forEach(b => b.onclick = () => {
-      const reason = prompt("Motivo (lo verá el usuario, opcional):", "");
+      const reason = prompt("Reason (optional; the user will see it):", "");
       if (reason === null) return;
-      const ip = confirm("¿Bloquear también todas las cuentas de esa consola (su IP)?");
-      act(async () => { await api("ban", { key: b.dataset.ban, banned: true, ban_ip: ip, reason }); go("users"); }, "Usuario bloqueado");
+      const ip = confirm("Also block all accounts from this console (by IP)?");
+      act(async () => { await api("ban", { key: b.dataset.ban, banned: true, ban_ip: ip, reason }); go("users"); }, "User blocked");
     });
-    document.querySelectorAll("[data-unban]").forEach(b => b.onclick = () => act(async () => { await api("ban", { key: b.dataset.unban, banned: false }); go("users"); }, "Usuario desbloqueado"));
-    document.querySelectorAll("[data-del]").forEach(b => b.onclick = () => confirm("¿Quitar este usuario de la lista? Volverá a aparecer si abre la tienda.") &&
+    document.querySelectorAll("[data-unban]").forEach(b => b.onclick = () => act(async () => { await api("ban", { key: b.dataset.unban, banned: false }); go("users"); }, "User unblocked"));
+    document.querySelectorAll("[data-del]").forEach(b => b.onclick = () => confirm("Remove this user from the list? They will reappear if they open the store again.") &&
       act(async () => { await api("user_del", { key: b.dataset.del }); go("users"); }));
   },
 
   async items() {
     const j = await api("items");
-    $("#main").innerHTML = `<div class="card"><div class="flex"><h2 style="margin:0;flex:1">Programas de la tienda (${j.items.length})</h2><button class="pri" id="add">Añadir programa</button></div>
-      <p class="muted">Solo homebrew propio o con licencia que permita redistribuirlo. Los programas de Homebrew App Store se añaden solos.</p>
-      <div class="apps">${j.items.map(it => `<div class="app" data-id="${esc(it.id)}">${it.icon ? `<img src="${esc(it.icon)}" alt="">` : `<div class="ph"></div>`}
+    $("#main").innerHTML = `<div class="card"><div class="flex"><h2 style="margin:0;flex:1">Store apps (${j.items.length})</h2><button class="pri" id="add">Add app</button></div>
+      <p class="muted">Only add your own homebrew or apps with a license that allows redistribution. Homebrew App Store apps are added automatically.</p>
+      <div class="apps">${j.items.map(it => `<div class="app" data-id="${esc(it.id)}">${it.icon ? `<img class="${it.icon_shape === "square" ? "icon-square" : "icon-wide"}" src="${esc(it.icon)}" alt="">` : `<div class="ph"></div>`}
         <div><b>${esc(it.name)}</b><br><span class="muted">${esc(it.publisher || "")}</span><br>
-        <span class="pill">${it.price ? esc(it.price) : "Gratis"}</span> <span class="pill">${esc((it.download || {}).dest || "sin archivo")}</span>
-        <span class="muted">${j.stats[(it.download || {}).file] || 0} descargas</span></div></div>`).join("") || `<p class="muted">Aún no hay programas propios.</p>`}</div></div>`;
+        <span class="pill">${it.price ? esc(it.price) : "Free"}</span> <span class="pill">${esc((it.download || {}).dest || "no file")}</span>
+        <span class="muted">${j.stats[(it.download || {}).file] || 0} downloads</span></div></div>`).join("") || `<p class="muted">No custom apps yet.</p>`}</div></div>`;
     $("#add").onclick = () => editItem(null, j);
     document.querySelectorAll(".app").forEach(a => a.onclick = () => editItem(j.items.find(i => i.id === a.dataset.id), j));
   },
 
   async news() {
     const j = await api("news");
-    $("#main").innerHTML = `<div class="card"><h2>Publicar noticia</h2><form id="nf">
-      <div class="row"><div><label>Título</label><input id="nt" maxlength="120"></div><div><label>Fecha (vacío = hoy)</label><input id="nd" placeholder="dd/mm/aaaa"></div></div>
-      <label>Texto</label><textarea id="nb" maxlength="4000"></textarea><input type="hidden" id="ni" value="-1">
-      <p class="flex"><button class="pri">Publicar</button><button type="button" id="ncancel" style="display:none">Cancelar edición</button></p></form></div>
-      <div class="card"><h3>Noticias publicadas</h3>${j.news.length ? `<table>${j.news.map((n, i) => `<tr><td style="width:110px">${esc(n.date)}</td>
-        <td><b>${esc(n.title)}</b><br><span class="muted">${esc(n.body).slice(0, 240)}</span>${n.i18n ? ` <span class="pill">traducida</span>` : ""}</td>
-        <td class="flex"><button data-edit="${i}">Editar</button><button class="bad" data-del="${i}">Borrar</button></td></tr>`).join("")}</table>` : `<p class="muted">No hay noticias.</p>`}</div>`;
+    $("#main").innerHTML = `<div class="card"><h2>Publish news</h2><form id="nf">
+      <div class="row"><div><label>Title</label><input id="nt" maxlength="120"></div><div><label>Date (blank = today)</label><input id="nd" placeholder="MM/DD/YYYY"></div></div>
+      <label>Text</label><textarea id="nb" maxlength="4000"></textarea><input type="hidden" id="ni" value="-1">
+      <p class="flex"><button class="pri">Publish</button><button type="button" id="ncancel" style="display:none">Cancel editing</button></p></form></div>
+      <div class="card"><h3>Published news</h3>${j.news.length ? `<table>${j.news.map((n, i) => `<tr><td style="width:110px">${esc(n.date)}</td>
+        <td><b>${esc(n.title)}</b><br><span class="muted">${esc(n.body).slice(0, 240)}</span>${n.i18n ? ` <span class="pill">translated</span>` : ""}</td>
+        <td class="flex"><button data-edit="${i}">Edit</button><button class="bad" data-del="${i}">Delete</button></td></tr>`).join("")}</table>` : `<p class="muted">No news.</p>`}</div>`;
     $("#nf").onsubmit = ev => { ev.preventDefault(); act(async () => {
-      await api("news_save", { index: +$("#ni").value, title: $("#nt").value, date: $("#nd").value, body: $("#nb").value }); go("news"); }, "Noticia publicada"); };
+      await api("news_save", { index: +$("#ni").value, title: $("#nt").value, date: $("#nd").value, body: $("#nb").value }); go("news"); }, "News published"); };
     $("#ncancel").onclick = () => go("news");
     document.querySelectorAll("[data-edit]").forEach(b => b.onclick = () => { const n = j.news[+b.dataset.edit];
       $("#nt").value = n.title; $("#nd").value = n.date; $("#nb").value = n.body; $("#ni").value = b.dataset.edit; $("#ncancel").style.display = ""; scrollTo(0, 0); });
-    document.querySelectorAll("[data-del]").forEach(b => b.onclick = () => confirm("¿Borrar esta noticia?") &&
-      act(async () => { await api("news_del", { index: +b.dataset.del }); go("news"); }, "Noticia borrada"));
+    document.querySelectorAll("[data-del]").forEach(b => b.onclick = () => confirm("Delete this news item?") &&
+      act(async () => { await api("news_del", { index: +b.dataset.del }); go("news"); }, "News deleted"));
   },
 
   async reviews() {
     const j = await api("reviews");
-    $("#main").innerHTML = `<div class="card"><h2>Reseñas (${j.reviews.length})</h2>${j.reviews.length ? `<table>
-      <tr><th>Programa</th><th>Usuario</th><th>Valoración</th><th>Texto</th><th></th></tr>
+    $("#main").innerHTML = `<div class="card"><h2>Reviews (${j.reviews.length})</h2>${j.reviews.length ? `<table>
+      <tr><th>App</th><th>User</th><th>Rating</th><th>Text</th><th></th></tr>
       ${j.reviews.map((r, i) => `<tr><td>${esc(r.item_name)}</td><td>${esc(r.name)}<br><span class="muted">${when(r.time)}</span></td>
-        <td>${"★".repeat(r.stars)}${"☆".repeat(5 - r.stars)}</td><td>${esc(r.text)}</td><td><button class="bad" data-i="${i}">Borrar</button></td></tr>`).join("")}</table>`
-      : `<p class="muted">No hay reseñas.</p>`}</div>`;
+        <td>${"★".repeat(r.stars)}${"☆".repeat(5 - r.stars)}</td><td>${esc(r.text)}</td><td><button class="bad" data-i="${i}">Delete</button></td></tr>`).join("")}</table>`
+      : `<p class="muted">No reviews.</p>`}</div>`;
     document.querySelectorAll("[data-i]").forEach(b => b.onclick = () => { const r = j.reviews[+b.dataset.i];
-      confirm("¿Borrar la reseña de " + r.name + "?") && act(async () => { await api("review_del", { item: r.item, key: r.key }); go("reviews"); }, "Reseña borrada"); });
+      confirm("Delete the review by " + r.name + "?") && act(async () => { await api("review_del", { item: r.item, key: r.key }); go("reviews"); }, "Review deleted"); });
   },
 
   async publish() {
-    $("#main").innerHTML = `<div class="card"><h2>Publicar en ${esc(SITE)}</h2>
-      <p class="muted">Genera la tienda estática (página, catálogo, global.json, programas e imágenes subidas) y la sube con
-      <a href="https://surge.sh" target="_blank" rel="noopener">surge.sh</a>. Las imágenes de Nintendo no se publican nunca.</p>
-      <p>La primera vez, en una terminal de este PC: <code>npx surge login</code> (crea tu cuenta gratis o inicia sesión).
-      Si alguien ya tiene el dominio, cambia <code>ESHOPU_GLOBAL</code> y <code>GLOBAL_HOST</code> en <code>src/config.h</code>.</p>
-      <p class="flex"><button class="pri" id="pub">Publicar ahora</button><button id="dry">Solo generar copia</button></p>
+    $("#main").innerHTML = `<div class="card"><h2>Publish to ${esc(SITE)}</h2>
+      <p class="muted">Builds the static store (page, catalog, global.json, apps, and uploaded images) and publishes it with
+      <a href="https://surge.sh" target="_blank" rel="noopener">surge.sh</a>. Nintendo images are never published.</p>
+      <p>First, open a terminal on this PC and run <code>npx surge login</code> (create a free account or sign in).
+      If someone else owns the domain, change <code>ESHOPU_GLOBAL</code> and <code>GLOBAL_HOST</code> in <code>src/config.h</code>.</p>
+      <p class="flex"><button class="pri" id="pub">Publish now</button><button id="dry">Build a local copy</button></p>
       <pre id="plog" class="muted" style="white-space:pre-wrap"></pre></div>
-      <div class="card"><h3>Estado en surge</h3><div id="sstat" class="muted">Comprobando http://${esc(SITE)}…</div></div>`;
+      <div class="card"><h3>Surge status</h3><div id="sstat" class="muted">Checking http://${esc(SITE)}…</div></div>`;
     siteStatus();
     const run = dry => act(async () => {
-      $("#plog").textContent = dry ? "Generando…" : "Publicando… (puede tardar un minuto)";
+      $("#plog").textContent = dry ? "Building…" : "Publishing… (this may take a minute)";
       document.querySelectorAll("#main button").forEach(b => b.disabled = true);
       try { const r = await api("publish", { dry });
-        $("#plog").textContent = r.files + " archivos.\n" + (r.log || "") + (dry ? "\n" + r.out : "\nPublicado en http://" + r.site);
+        $("#plog").textContent = r.files + " files.\n" + (r.log || "") + (dry ? "\n" + r.out : "\nPublished at http://" + r.site);
         if (r.status) showStatus(r.status); }
       catch (e) { $("#plog").textContent = e.message; throw e; }
       finally { document.querySelectorAll("#main button").forEach(b => b.disabled = false); }
-    }, dry ? "Copia generada" : "Publicado");
+    }, dry ? "Local copy built" : "Published");
     $("#pub").onclick = () => run(false);
     $("#dry").onclick = () => run(true);
   },
 
   async store() {
     const j = await api("overview");
-    $("#main").innerHTML = `<div class="card"><h2>Tienda</h2><form id="sf">
-      <label>Nombre de la tienda</label><input id="st" maxlength="40" value="${esc(j.title)}">
-      <label>Aviso al abrir la tienda (vacío = sin aviso). Por ejemplo, mantenimiento o una novedad.</label>
-      <textarea id="sn" maxlength="500">${esc(j.notice)}</textarea><p><button class="pri">Guardar</button></p></form></div>
-      <div class="card"><h2>Contraseña del administrador</h2><form id="pf"><div class="row">
-      <div><label>Actual</label><input type="password" id="po" autocomplete="current-password"></div>
-      <div><label>Nueva (mínimo 8)</label><input type="password" id="pn" autocomplete="new-password"></div></div>
-      <p><button>Cambiar contraseña</button></p></form></div>`;
-    $("#sf").onsubmit = ev => { ev.preventDefault(); act(() => api("store", { title: $("#st").value, notice: $("#sn").value }), "Guardado"); };
+    const globalFields = MODE === "global" ? `<div class="card"><h2>Maintenance mode</h2>
+      <label class="flex"><input id="sm" type="checkbox" style="width:auto" ${j.maintenance ? "checked" : ""}> Show the maintenance page to everyone</label>
+      <label>Estimated return time (your local time)</label><input id="mu" type="datetime-local" value="${localDateTime(j.maintenance_until)}">
+      <p class="muted">The page converts this time to each visitor’s local time. Leave it blank to omit the estimate.</p></div>
+      <div class="card"><h2>Global notice appearance</h2><div class="row">
+      <div><label>Notice text color</label><input id="nc" type="color" value="${esc(j.notice_color || "#e05a00")}"></div>
+      <label class="flex" style="align-self:end"><input id="nl" type="checkbox" style="width:auto" ${j.notice_logo_scroll ? "checked" : ""}> Move eShop-U logos with the notice at both ends</label></div></div>` : "";
+    $("#main").innerHTML = `<div class="card"><h2>Store</h2><form id="sf">
+      <label>Store name</label><input id="st" maxlength="40" value="${esc(j.title)}">
+      <label>Notice shown when the store opens (blank = none), such as maintenance or an announcement.</label>
+      <textarea id="sn" maxlength="500">${esc(j.notice)}</textarea>${globalFields}<p><button class="pri">Save</button></p></form></div>
+      <div class="card"><h2>Admin password</h2><form id="pf"><div class="row">
+      <div><label>Current</label><input type="password" id="po" autocomplete="current-password"></div>
+      <div><label>New (at least 8 characters)</label><input type="password" id="pn" autocomplete="new-password"></div></div>
+      <p><button>Change password</button></p></form></div>`;
+    $("#sf").onsubmit = ev => { ev.preventDefault(); const body = { title: $("#st").value, notice: $("#sn").value };
+      if (MODE === "global") { body.notice_color = $("#nc").value; body.notice_logo_scroll = $("#nl").checked;
+        body.maintenance = $("#sm").checked; body.maintenance_until = $("#mu").value ? new Date($("#mu").value).getTime() / 1000 : 0; }
+      act(() => api("store", body), "Saved"); };
     $("#pf").onsubmit = ev => { ev.preventDefault(); act(async () => { const r = await api("password", { old: $("#po").value, new: $("#pn").value });
-      TOKEN = r.token; sessionStorage.setItem("eshopu-admin", TOKEN); $("#po").value = $("#pn").value = ""; }, "Contraseña cambiada"); };
+      TOKEN = r.token; sessionStorage.setItem("eshopu-admin", TOKEN); $("#po").value = $("#pn").value = ""; }, "Password changed"); };
   },
 };
 
@@ -259,43 +273,52 @@ const VIEWS = {
 function editItem(it, all) {
   const isNew = !it; it = it || { download: {} };
   const d = it.download || {};
+  const iconShape = it.icon_shape || (isNew ? "square" : "wide");
   const feat = (all.featured || []).includes(it.id);
   const cats = all.categories || [];
-  $("#main").innerHTML = `<div class="card"><h2>${isNew ? "Añadir programa" : "Editar " + esc(it.name)}</h2><form id="ef">
-    <div class="row"><div><label>ID (minúsculas y guiones, no se puede cambiar)</label><input id="e-id" value="${esc(it.id || "")}" ${isNew ? "" : "disabled"} placeholder="mi-app"></div>
-      <div><label>Nombre</label><input id="e-name" value="${esc(it.name || "")}" maxlength="80"></div></div>
-    <div class="row3"><div><label>Autor</label><input id="e-pub" value="${esc(it.publisher || "")}"></div>
-      <div><label>Precio (vacío = gratis; saldo simulado)</label><input id="e-price" value="${esc(it.price || "")}" placeholder="2.99"></div>
-      <div><label>Género</label><input id="e-genre" value="${esc(it.genre || "")}"></div></div>
-    <div class="row3"><div><label>Categoría</label>${cats.length ? `<select id="e-cat"><option value="">-</option>${cats.map(c => `<option value="${esc(c.id)}" ${c.id === it.category ? "selected" : ""}>${esc(c.name || c.id)}</option>`).join("")}</select>`
+  $("#main").innerHTML = `<div class="card"><h2>${isNew ? "Add app" : "Edit " + esc(it.name)}</h2><form id="ef">
+    <div class="row"><div><label>ID (lowercase letters and hyphens; cannot be changed)</label><input id="e-id" value="${esc(it.id || "")}" ${isNew ? "" : "disabled"} placeholder="my-app"></div>
+      <div><label>Name</label><input id="e-name" value="${esc(it.name || "")}" maxlength="80"></div></div>
+    <div class="row3"><div><label>Author</label><input id="e-pub" value="${esc(it.publisher || "")}"></div>
+      <div><label>Price (blank = free; simulated balance)</label><input id="e-price" value="${esc(it.price || "")}" placeholder="2.99"></div>
+      <div><label>Genre</label><input id="e-genre" value="${esc(it.genre || "")}"></div></div>
+    <div class="row3"><div><label>Category</label>${cats.length ? `<select id="e-cat"><option value="">-</option>${cats.map(c => `<option value="${esc(c.id)}" ${c.id === it.category ? "selected" : ""}>${esc(c.name || c.id)}</option>`).join("")}</select>`
       : `<input id="e-cat" value="${esc(it.category || "")}">`}</div>
       <div><label>Color (#rrggbb)</label><input id="e-color" value="${esc(it.color || "#3a7bd5")}"></div>
-      <div><label>Destacado en el inicio</label><select id="e-feat"><option value="0">No</option><option value="1" ${feat ? "selected" : ""}>Sí</option></select></div></div>
-    <label>Descripción</label><textarea id="e-desc">${esc(it.description || "")}</textarea>
-    <h3 style="margin-top:18px">Archivo del programa</h3>
-    <p class="muted">${d.file ? `Actual: <b>${esc(d.file)}</b> (${esc(d.dest)}, ${(d.size / 1048576).toFixed(1)} MB)` : "Sin archivo todavía."} .wuhb/.rpx van a sd:/wiiu/apps, .wps a los plugins de Aroma.</p>
-    <div class="row"><div><label>Subir archivo</label><input type="file" id="e-file" accept=".wuhb,.rpx,.wps"></div>
-      <div><label>Versión</label><input id="e-ver" value="${esc(d.ver || it.version || "1.0")}"></div></div>
+      <div><label>Featured on the home page</label><select id="e-feat"><option value="0">No</option><option value="1" ${feat ? "selected" : ""}>Yes</option></select></div></div>
+    <div class="row3"><div><label>Release date</label><input id="e-release" value="${esc(it.release || "")}" placeholder="2026-12-03"></div>
+      <div><label>License</label><input id="e-license" value="${esc(it.license || "")}" placeholder="MIT, GPL-3.0, etc."></div>
+      <div><label>Website</label><input id="e-url" value="${esc(it.url || "")}" placeholder="https://example.com"></div></div>
+    <label>Description</label><textarea id="e-desc">${esc(it.description || "")}</textarea>
+    <h3 style="margin-top:18px">App file</h3>
+    <p class="muted">${d.file ? `Current: <b>${esc(d.file)}</b> (${esc(d.dest)}, ${(d.size / 1048576).toFixed(1)} MB)` : "No file uploaded yet."} .wuhb/.rpx files go to sd:/wiiu/apps; .wps files go to Aroma plugins.</p>
+    <div class="row"><div><label>Upload file</label><input type="file" id="e-file" accept=".wuhb,.rpx,.wps"></div>
+      <div><label>Version</label><input id="e-ver" value="${esc(d.ver || it.version || "1.0")}"></div></div>
     <progress id="e-prog" value="0" max="1" hidden></progress>
-    <h3 style="margin-top:18px">Imágenes</h3>
-    <div class="row"><div><label>Icono (cuadrado)</label><input type="file" id="e-icon" accept="image/*">${it.icon ? `<div class="shots"><img src="${esc(it.icon)}"></div>` : ""}</div>
-      <div><label>Banner</label><input type="file" id="e-banner" accept="image/*">${it.banner ? `<div class="shots"><img src="${esc(it.banner)}"></div>` : ""}</div></div>
-    <label>Capturas (puedes elegir varias; sustituyen a las actuales)</label><input type="file" id="e-shots" accept="image/*" multiple>
+    <h3 style="margin-top:18px">Images</h3>
+    <p class="muted image-guide">Recommended: square icon 512×512 or wide icon 512×300 (1024×1024 / 1024×600 for best quality); banner 1280×330; screenshots 1280×720 (16:9). PNG or JPG.</p>
+    <div class="row"><div><label>Icon shape</label><select id="e-icon-shape"><option value="square" ${iconShape === "square" ? "selected" : ""}>Square (1:1)</option><option value="wide" ${iconShape === "wide" ? "selected" : ""}>Wide (256:150)</option></select>
+      <label>Icon</label><input type="file" id="e-icon" accept="image/png,image/jpeg">${it.icon ? `<div class="shots"><img id="e-icon-preview" class="icon-preview ${iconShape === "square" ? "" : "icon-wide"}" src="${esc(it.icon)}" alt="Icon preview"></div>` : ""}</div>
+      <div><label>Banner</label><input type="file" id="e-banner" accept="image/png,image/jpeg">${it.banner ? `<div class="shots"><img src="${esc(it.banner)}" alt="Current banner"></div>` : ""}</div></div>
+    <label>Screenshots (multiple; replace existing images)</label><input type="file" id="e-shots" accept="image/png,image/jpeg" multiple>
     <div class="shots">${(it.screens || []).map(s => `<img src="${esc(s)}">`).join("")}</div>
-    <p class="flex" style="margin-top:18px"><button class="pri">Guardar</button><button type="button" id="e-back">Volver</button>
-      ${isNew ? "" : `<span style="flex:1"></span><button type="button" class="bad" id="e-del">Quitar de la tienda</button>`}</p>
+    <p class="flex" style="margin-top:18px"><button class="pri">Save</button><button type="button" id="e-back">Back</button>
+      ${isNew ? "" : `<span style="flex:1"></span><button type="button" class="bad" id="e-del">Remove from store</button>`}</p>
     <div class="err" id="e-err"></div></form></div>`;
   $("#e-back").onclick = () => go("items");
-  if (!isNew) $("#e-del").onclick = () => confirm("¿Quitar " + it.name + " de la tienda? El archivo queda en shop/files.") &&
-    act(async () => { await api("item_del", { id: it.id }); go("items"); }, "Programa quitado");
+  $("#e-icon-shape").onchange = () => { const p = $("#e-icon-preview"); if (p) p.className = "icon-preview" + ($("#e-icon-shape").value === "wide" ? " icon-wide" : ""); };
+  if (!isNew) $("#e-del").onclick = () => confirm("Remove " + it.name + " from the store? The file will remain in shop/files.") &&
+    act(async () => { await api("item_del", { id: it.id }); go("items"); }, "App removed");
   $("#ef").onsubmit = async ev => {
     ev.preventDefault();
     const id = isNew ? $("#e-id").value.trim() : it.id, err = $("#e-err"), prog = $("#e-prog");
     err.textContent = "";
-    if (!/^[a-z0-9][a-z0-9-]{0,39}$/.test(id)) { err.textContent = "ID: minúsculas, números y guiones."; return; }
+    if (!/^[a-z0-9][a-z0-9-]{0,39}$/.test(id)) { err.textContent = "ID must use lowercase letters, numbers, and hyphens."; return; }
     try {
       const q = { id, new: isNew, name: $("#e-name").value, publisher: $("#e-pub").value, price: $("#e-price").value, genre: $("#e-genre").value,
-        category: $("#e-cat").value, color: $("#e-color").value, description: $("#e-desc").value, featured: $("#e-feat").value === "1" };
+        category: $("#e-cat").value, color: $("#e-color").value, description: $("#e-desc").value, release: $("#e-release").value,
+        version: $("#e-ver").value, license: $("#e-license").value, url: $("#e-url").value, icon_shape: $("#e-icon-shape").value,
+        featured: $("#e-feat").value === "1" };
       const f = $("#e-file").files[0];
       if (f) { prog.hidden = false; prog.removeAttribute("value"); const u = await upload(id, "file", f); q.download = { file: u.file, sha256: u.sha256, ver: $("#e-ver").value }; }
       else if (d.file) q.download = { file: d.file, sha256: d.sha256, ver: $("#e-ver").value };
@@ -303,9 +326,15 @@ function editItem(it, all) {
       if ($("#e-banner").files[0]) q.banner = (await upload(id, "banner", $("#e-banner").files[0])).url;
       if ($("#e-shots").files.length) { q.screens = []; for (const s of $("#e-shots").files) q.screens.push((await upload(id, "shot", s)).url); }
       await api("item_save", q);
-      toast("Guardado"); go("items");
+      toast("Saved"); go("items");
     } catch (e) { prog.hidden = true; if (e.message !== "login") err.textContent = e.message; }
   };
+}
+
+function localDateTime(seconds) {
+  if (!seconds) return "";
+  const d = new Date(Number(seconds) * 1000);
+  return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
 }
 
 start();

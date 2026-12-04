@@ -24,3 +24,15 @@ bool flim_to_png(const uint8_t *flim, size_t len, ByteSink sink, void *ctx);
 
 // Same PNG with a grey palette (only PLTE changes). out must hold len bytes. False if not a PNG.
 bool png_grey_palette(const uint8_t *png, size_t len, uint8_t *out);
+
+// Recolor orange pixels in an 8-bit RGBA PNG and write a new PNG with the same dimensions.
+// hueDegrees is the replacement hue (0-360); output length is returned through outLen.
+bool png_recolor_orange(const uint8_t *png, size_t len, double hueDegrees,
+                        uint8_t *out, size_t outCap, size_t *outLen);
+// Recolor a Nintendo sprite for a theme and darken its bright neutral icon pixels.
+// kind: 1=menu sprite, 2=top bar sprite, 3=pagination sprite.
+bool png_recolor_orange_dark(const uint8_t *png, size_t len, double hueDegrees, int kind,
+                             uint8_t *out, size_t outCap, size_t *outLen);
+// Create dark-mode review art: bubble (4), empty stars (5), filled/rating stars (6).
+bool png_dark_review_asset(const uint8_t *png, size_t len, int kind,
+                           uint8_t *out, size_t outCap, size_t *outLen);

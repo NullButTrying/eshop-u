@@ -13,7 +13,7 @@ Console sync (Mii + background music):
     therefore talks to the console only when FTPiiU answers (Wii U Menu, games...):
       - it copies each account's Mii portrait (miiimg00.dat) into shop_cache/mii/<pid>.png,
         which the page then shows from /mii/<pid>.png;
-      - it writes the music chosen in Configuracion (bgm=...) into eshop-u.ini on the SD,
+      - it writes the music selected in Settings (bgm=...) into eshop-u.ini on the SD,
         which the plugin reads the next time the eShop opens.
     The console's IP is learned from its first request (saved in shop_cache/console.txt).
 
@@ -56,11 +56,18 @@ ACT_DIR = "/storage_mlc/usr/save/system/act"            # account folders on the
 BGM_ALLOWED = ("BGM_WOOD_MAIN", "BGM_WOOD_SETTING", "BGM_WOOD_BOOT_0")
 HBAS_HOST = "wiiu.cdn.fortheusers.org"                 # Homebrew App Store (hb-app.store) Wii U CDN
 GLOBAL_HOST = os.environ.get("ESHOPU_GLOBAL", "eshop-u.surge.sh")    # global eShop-U site (default store, global apps and news)
+PLUGIN_UPDATE_REPO = "eithancrea-true/eshop-u"
+PLUGIN_UPDATE_DIR = os.path.join(CACHE, "plugin_update")
+PLUGIN_UPDATE_FILE = os.path.join(PLUGIN_UPDATE_DIR, "eshop-u.wps")
+PLUGIN_UPDATE_META = os.path.join(PLUGIN_UPDATE_DIR, "latest.json")
+PLUGIN_UPDATE_TTL = 3600
+PLUGIN_UPDATE_MAX = 32 * 1024 * 1024
 SYNC_EVERY = 10         # seconds between attempts to reach FTPiiU
 MII_REFRESH = 3600       # re-read the Mii portraits at most once an hour
 
 LOCAL = ("127.0.0.1", "::1")
 lock = threading.Lock()
+plugin_update_lock = threading.Lock()
 wake = threading.Event()
 
 
@@ -80,6 +87,57 @@ def write_text(path, text):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "w", encoding="utf-8") as f:
         f.write(text)
+
+
+def load_plugin_update():
+    """Download and cache the latest stable Aroma plugin release from the fixed GitHub repo."""
+    with plugin_update_lock:
+        old = read_json(PLUGIN_UPDATE_META, {})
+        if (old.get("version") and old.get("size") and old.get("sha256") and
+                time.time() - old.get("checked", 0) < PLUGIN_UPDATE_TTL and os.path.isfile(PLUGIN_UPDATE_FILE)):
+            return old
+
+        import hashlib
+        import urllib.request
+        request = urllib.request.Request(
+            "https://api.github.com/repos/%s/releases/latest" % PLUGIN_UPDATE_REPO,
+            headers={"Accept": "application/vnd.github+json", "User-Agent": "eShop-U-updater"})
+        with urllib.request.urlopen(request, timeout=20) as response:
+            release = json.loads(response.read(2 * 1024 * 1024))
+        version = str(release.get("tag_name", ""))[:32]
+        if not re.match(r"^v?\d+(?:\.\d+){1,3}(?:[-+][A-Za-z0-9.-]+)?$", version):
+            raise ValueError("invalid release version")
+        assets = release.get("assets") or []
+        asset = next((a for a in assets if str(a.get("name", "")).lower() == "eshop-u.wps"), None)
+        if asset is None:
+            candidates = [a for a in assets if "eshop-u" in str(a.get("name", "")).lower() and str(a.get("name", "")).lower().endswith(".wps")]
+            if len(candidates) == 1:
+                asset = candidates[0]
+        if not asset or not asset.get("browser_download_url"):
+            raise ValueError("release has no eshop-u.wps asset")
+        expected_size = int(asset.get("size") or 0)
+        if expected_size <= 0 or expected_size > PLUGIN_UPDATE_MAX:
+            raise ValueError("release asset size is invalid")
+
+        req = urllib.request.Request(str(asset["browser_download_url"]), headers={"User-Agent": "eShop-U-updater"})
+        with urllib.request.urlopen(req, timeout=60) as response:
+            binary = response.read(PLUGIN_UPDATE_MAX + 1)
+        if len(binary) != expected_size or len(binary) > PLUGIN_UPDATE_MAX:
+            raise ValueError("release asset size mismatch")
+        digest = hashlib.sha256(binary).hexdigest()
+        published_digest = str(asset.get("digest") or "")
+        if published_digest.startswith("sha256:") and published_digest[7:].lower() != digest:
+            raise ValueError("release asset digest mismatch")
+
+        os.makedirs(PLUGIN_UPDATE_DIR, exist_ok=True)
+        tmp = PLUGIN_UPDATE_FILE + ".part"
+        with open(tmp, "wb") as f:
+            f.write(binary)
+        os.replace(tmp, PLUGIN_UPDATE_FILE)
+        info = {"checked": time.time(), "version": version, "size": len(binary), "sha256": digest}
+        write_text(PLUGIN_UPDATE_META, json.dumps(info))
+        say("[plugin update] cached GitHub release %s (%d bytes)" % (version, len(binary)))
+        return info
 
 
 # --------------------------------------------------------------------------- images
@@ -235,7 +293,7 @@ def write_bgm(ftp, bgm):
             continue
         out.append(line)
     if not done:
-        out.append("# Musica de fondo: BGM_WOOD_MAIN, BGM_WOOD_SETTING o BGM_WOOD_BOOT_0")
+        out.append("# Background music: BGM_WOOD_MAIN, BGM_WOOD_SETTING, or BGM_WOOD_BOOT_0")
         out.append("bgm=" + bgm)
     ftp.storbinary("STOR " + INI_PATH, io.BytesIO(("\n".join(out) + "\n").encode("utf-8")))
 
@@ -256,14 +314,14 @@ def sync_once(console, force_mii=False):
             with lock:
                 if read_text(BGM_PENDING) == bgm:
                     os.remove(BGM_PENDING)
-            say("[sync] musica guardada en la consola: bgm=%s (sonara al abrir la eShop)" % bgm)
+            say("[sync] music saved to the console: bgm=%s (takes effect when the eShop opens)" % bgm)
         stamp = os.path.join(MII_CACHE, ".updated")
         if force_mii or not os.path.exists(stamp) or not os.path.exists(ACCOUNTS) or time.time() - os.path.getmtime(stamp) > MII_REFRESH:
             n = copy_miis(ftp)
             write_text(stamp, str(int(time.time())))
-            say("[sync] Mii copiados desde la consola: %d" % n)
+            say("[sync] Mii copied from the console: %d" % n)
     except ftplib.all_errors + (ValueError, struct.error, zlib.error) as e:
-        say("[sync] error con FTPiiU en %s: %s" % (console, e))
+        say("[sync] FTPiiU error on %s: %s" % (console, e))
     finally:
         try:
             ftp.quit()
@@ -280,11 +338,11 @@ def sync_loop():
             try:
                 ok = sync_once(console)
             except Exception as e:  # never let the sync thread die
-                say("[sync] error inesperado: %s" % e)
+                say("[sync] unexpected error: %s" % e)
                 ok = False
             if ok != reachable:
-                say("[sync] FTPiiU en %s: %s" % (console, "disponible" if ok else
-                                                  "no responde (normal con la eShop abierta)"))
+                say("[sync] FTPiiU on %s: %s" % (console, "available" if ok else
+                                                  "not responding (normal while the eShop is open)"))
                 reachable = ok
         wake.wait(SYNC_EVERY)
         wake.clear()
@@ -304,11 +362,18 @@ class ShopHandler(SimpleHTTPRequestHandler):
         super().__init__(*args, directory=ROOT, **kwargs)
 
     def do_GET(self):
+        update_path = urlsplit(self.path).path
+        if update_path == "/__eshopu__/plugin-update":
+            self.plugin_update_manifest()
+            return
+        if update_path == "/__eshopu__/plugin-update/file":
+            self.serve_plugin_update()
+            return
         ip = self.client_address[0]
         ua = self.headers.get("User-Agent", "")
         if ip not in LOCAL and ("NX/" in ua or "Nintendo" in ua) and read_text(CONSOLE_FILE) != ip:
             write_text(CONSOLE_FILE, ip)            # remember the console for the sync thread
-            say("[sync] consola detectada en %s" % ip)
+            say("[sync] console detected at %s" % ip)
         if self.path == "/admin" or self.path.startswith(("/admin/", "/admin?")):
             admin.handle(self, "GET")
             return
@@ -381,6 +446,34 @@ class ShopHandler(SimpleHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def plugin_update_manifest(self):
+        try:
+            info = load_plugin_update()
+        except Exception as e:
+            say("[plugin update] check failed: %s" % e)
+            self.send_json({"ok": 0, "err": "unavailable"}, 503)
+            return
+        self.send_json({"ok": 1, "version": info["version"], "size": info["size"],
+                        "sha256": info["sha256"], "url": "/__eshopu__/plugin-update/file"})
+
+    def serve_plugin_update(self):
+        try:
+            info = load_plugin_update()
+            with open(PLUGIN_UPDATE_FILE, "rb") as f:
+                body = f.read(PLUGIN_UPDATE_MAX + 1)
+        except Exception as e:
+            say("[plugin update] download failed: %s" % e)
+            self.send_json({"ok": 0, "err": "unavailable"}, 503)
+            return
+        if len(body) != info["size"] or len(body) > PLUGIN_UPDATE_MAX:
+            self.send_json({"ok": 0, "err": "invalid_asset"}, 503)
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", "application/octet-stream")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
     def reviews_api(self):
         u = urlsplit(self.path)
         what = u.path.rsplit("/", 1)[-1]
@@ -413,7 +506,7 @@ class ShopHandler(SimpleHTTPRequestHandler):
                 mine = data.setdefault(item, {})
                 if what == "review_del":
                     mine.pop(me[0], None)
-                    say("[reviews] %s borro su resena de %s" % (me[2], item))
+                    say("[reviews] %s deleted their review for %s" % (me[2], item))
                 else:
                     try:
                         stars = int(q.get("stars", "0"))
@@ -429,7 +522,7 @@ class ShopHandler(SimpleHTTPRequestHandler):
                         "text": clean_text(q.get("text", "")),
                         "time": int(time.time()),
                     }
-                    say("[reviews] %s valoro %s con %d estrellas" % (me[2], item, stars))
+                    say("[reviews] %s rated %s with %d stars" % (me[2], item, stars))
                 if not mine:
                     data.pop(item, None)
                 write_json(REVIEWS, data)
@@ -471,7 +564,7 @@ class ShopHandler(SimpleHTTPRequestHandler):
             return
         with lock:
             write_text(BGM_PENDING, bgm)
-        say("[bgm] elegida %s: se guardara en la consola al volver al menu de Wii U" % bgm)
+        say("[bgm] selected %s: it will be saved to the console when it returns to the Wii U Menu" % bgm)
         wake.set()
         self.send_response(204)
         self.end_headers()
@@ -479,7 +572,7 @@ class ShopHandler(SimpleHTTPRequestHandler):
     def serve_mii(self, pid):
         path = os.path.join(MII_CACHE, pid + ".png")
         if not os.path.exists(path):
-            say("[mii] aun no hay copia del Mii %s: se copia cuando FTPiiU responda (menu de Wii U)" % pid)
+            say("[mii] no copy of Mii %s yet: it will be copied when FTPiiU responds (Wii U Menu)" % pid)
             self.send_error(404, "Mii not copied yet")
             return
         with open(path, "rb") as f:
@@ -491,8 +584,14 @@ class ShopHandler(SimpleHTTPRequestHandler):
         self.wfile.write(body)
 
     def end_headers(self):
-        # The applet caches aggressively; always serve fresh content while developing.
-        self.send_header("Cache-Control", "no-store, max-age=0")
+        # Keep static art reusable as pages are redrawn; API and HTML responses stay fresh.
+        path = urlsplit(self.path).path.lower()
+        if (path.startswith(("/ninja/img/", "/img/")) or
+                (path.startswith("/__hbas__/packages/") and ("/icon.png" in path or "/screen" in path))) and \
+                path.endswith((".png", ".svg", ".jpg", ".jpeg", ".gif", ".webp", ".ico")):
+            self.send_header("Cache-Control", "public, max-age=86400")
+        else:
+            self.send_header("Cache-Control", "no-store, max-age=0")
         super().end_headers()
 
     def log_message(self, fmt, *args):

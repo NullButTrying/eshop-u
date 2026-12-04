@@ -210,19 +210,19 @@ def handle(h, method):
             return send(h, {"ok": 0, "err": "json"}, 400)
         if what == "setup":
             if has_password() or ip not in LOCAL:
-                return send(h, {"ok": 0, "err": "La contraseña solo se crea desde este PC (localhost)."}, 403)
+                return send(h, {"ok": 0, "err": "The password can only be created from this PC (localhost)."}, 403)
             pw = str(q.get("password", ""))
             if len(pw) < 8:
-                return send(h, {"ok": 0, "err": "Mínimo 8 caracteres."}, 400)
+                return send(h, {"ok": 0, "err": "At least 8 characters."}, 400)
             set_password(pw)
             return send(h, {"ok": 1, "token": new_session()})
         if what == "login":
             f = fails.get(ip, [0, time.time()])
             if f[0] >= 5 and time.time() - f[1] < 300:
-                return send(h, {"ok": 0, "err": "Demasiados intentos. Espera 5 minutos."}, 429)
+                return send(h, {"ok": 0, "err": "Too many attempts. Wait 5 minutes."}, 429)
             if not check_password(str(q.get("password", ""))):
                 fails[ip] = [f[0] + 1 if time.time() - f[1] < 300 else 1, f[1] if time.time() - f[1] < 300 else time.time()]
-                return send(h, {"ok": 0, "err": "Contraseña incorrecta."}, 403)
+                return send(h, {"ok": 0, "err": "Incorrect password."}, 403)
             fails.pop(ip, None)
             return send(h, {"ok": 1, "token": new_session()})
         if not valid(h.headers.get("X-Admin")):
@@ -252,17 +252,17 @@ def upload(h):
     item, kind, name = q.get("id", ""), q.get("kind", ""), os.path.basename(q.get("name", ""))
     n = int(h.headers.get("Content-Length") or 0)
     if not ID_RE.match(item) or kind not in ("file", "icon", "banner", "shot") or not FILE_RE.match(name):
-        return send(h, {"ok": 0, "err": "Nombre de archivo no válido (solo letras, números, . _ -)."}, 400)
+        return send(h, {"ok": 0, "err": "Invalid file name (use only letters, numbers, . _ -)."}, 400)
     if n <= 0 or n > MAX_UPLOAD:
-        return send(h, {"ok": 0, "err": "Tamaño no válido."}, 413)
+        return send(h, {"ok": 0, "err": "Invalid file size."}, 413)
     ext = os.path.splitext(name)[1].lower()
     if kind == "file":
         if ext not in DEST_EXT["apps"] + DEST_EXT["plugins"]:
-            return send(h, {"ok": 0, "err": "Solo .wuhb, .rpx o .wps."}, 400)
+            return send(h, {"ok": 0, "err": "Only .wuhb, .rpx, or .wps files are allowed."}, 400)
         folder, url = os.path.join(SHOP, "files"), "/files/" + name
     else:
         if ext not in IMG_EXT:
-            return send(h, {"ok": 0, "err": "Imagen png, jpg o gif."}, 400)
+            return send(h, {"ok": 0, "err": "Image must be PNG, JPG, or GIF."}, 400)
         folder, url = os.path.join(SHOP, "img", item), "/img/%s/%s" % (item, name)
     os.makedirs(folder, exist_ok=True)
     target = os.path.join(folder, name)
@@ -277,7 +277,7 @@ def upload(h):
             left -= len(chunk)
     if left:
         os.remove(target + ".part")
-        return send(h, {"ok": 0, "err": "Subida incompleta."}, 400)
+        return send(h, {"ok": 0, "err": "Upload incomplete."}, 400)
     os.replace(target + ".part", target)
     out = {"ok": 1, "url": url, "size": n}
     if kind == "file":
@@ -296,6 +296,10 @@ def api_overview(q):
             "banned": sum(1 for u in users.values() if u.get("banned")),
             "downloads": sum(st.get("downloads", {}).values()), "reviews": sum(len(v) for v in revs.values()),
             "apps": len(c["items"]), "news": len(c["news"]), "title": c["title"], "notice": c.get("notice", ""),
+            "notice_color": c.get("notice_color", "#e05a00"),
+            "notice_logo_scroll": bool(c.get("notice_logo_scroll", False)),
+            "maintenance": bool(c.get("maintenance", False)),
+            "maintenance_until": c.get("maintenance_until", 0),
             "log": st.get("log", [])[:30]}
 
 
@@ -315,7 +319,7 @@ def api_ban(q):
     users = read_json(USERS, {})
     u = users.get(str(q.get("key", "")))
     if not u:
-        raise ValueError("Usuario no encontrado.")
+        raise ValueError("User not found.")
     u["banned"] = bool(q.get("banned"))
     u["ban_ip"] = bool(q.get("banned") and q.get("ban_ip"))
     u["ban_reason"] = str(q.get("reason", ""))[:200] if u["banned"] else ""
@@ -331,7 +335,7 @@ def api_user_del(q):
 def clean_item(q, old):
     it = dict(old)
     for k, lim in (("name", 80), ("publisher", 60), ("description", 4000), ("genre", 40), ("category", 40),
-                   ("color", 9), ("price", 12), ("release", 20)):
+                   ("color", 9), ("price", 12), ("release", 20), ("version", 20), ("license", 80), ("url", 240)):
         if k in q:
             v = str(q[k]).strip()[:lim]
             if v:
@@ -339,16 +343,23 @@ def clean_item(q, old):
             else:
                 it.pop(k, None)
     if it.get("price") and not re.match(r"^\$?\d{1,4}(\.\d{2})?$", it["price"]):
-        raise ValueError("Precio como 2.99 o $2.99 (vacío = gratis).")
+        raise ValueError("Enter a price such as 2.99 or $2.99 (leave blank for free).")
     if it.get("price") and not it["price"].startswith("$"):
         it["price"] = "$" + it["price"]
     if it.get("color") and not re.match(r"^#[0-9a-fA-F]{6}$", it["color"]):
-        raise ValueError("Color como #3a7bd5.")
+        raise ValueError("Enter a color such as #3a7bd5.")
+    if it.get("url") and not re.match(r"^https?://", it["url"], re.I):
+        raise ValueError("Website must start with http:// or https://.")
+    if "icon_shape" in q:
+        shape = str(q["icon_shape"])
+        if shape not in ("square", "wide"):
+            raise ValueError("Icon shape must be square or wide.")
+        it["icon_shape"] = shape
     for k in ("icon", "banner"):
         if k in q:
             v = str(q[k])
             if v and not v.startswith("/img/"):
-                raise ValueError("Las imágenes se suben desde el portal.")
+                raise ValueError("Upload images through the admin portal.")
             if v:
                 it[k] = v
             else:
@@ -358,7 +369,7 @@ def clean_item(q, old):
     d = q.get("download")
     if isinstance(d, dict) and d.get("file"):
         if not FILE_RE.match(d["file"]) or not os.path.exists(os.path.join(SHOP, "files", d["file"])):
-            raise ValueError("Sube primero el archivo del programa.")
+            raise ValueError("Upload the app file first.")
         ext = os.path.splitext(d["file"])[1].lower()
         dest = "plugins" if ext == ".wps" else "apps"
         size = os.path.getsize(os.path.join(SHOP, "files", d["file"]))
@@ -383,13 +394,13 @@ def api_item_save(q):
     c = catalog()
     iid = str(q.get("id", ""))
     if not ID_RE.match(iid):
-        raise ValueError("ID: minúsculas, números y guiones (ej. mi-app).")
+        raise ValueError("ID must use lowercase letters, numbers, and hyphens (e.g. my-app).")
     old = next((i for i in c["items"] if i.get("id") == iid), None)
     if q.get("new") and old:
-        raise ValueError("Ya existe un programa con ese ID.")
+        raise ValueError("An app with that ID already exists.")
     it = clean_item(q, old or {"id": iid})
     if not it.get("name"):
-        raise ValueError("Falta el nombre.")
+        raise ValueError("Name is required.")
     if old:
         c["items"][c["items"].index(old)] = it
     else:
@@ -430,7 +441,7 @@ def api_news_save(q):
     n = {"date": str(q.get("date") or datetime.date.today().strftime("%d/%m/%Y"))[:20],
          "title": str(q.get("title", "")).strip()[:120], "body": str(q.get("body", "")).strip()[:4000]}
     if not n["title"]:
-        raise ValueError("Falta el título.")
+        raise ValueError("Title is required.")
     i = q.get("index")
     if isinstance(i, int) and 0 <= i < len(c["news"]):
         old = c["news"][i]
@@ -483,14 +494,35 @@ def api_store(q):
             c["notice"] = t
         else:
             c.pop("notice", None)
+    if MODE == "global":
+        if "notice_color" in q:
+            color = str(q["notice_color"]).strip()
+            if not re.fullmatch(r"#[0-9a-fA-F]{6}", color):
+                raise ValueError("Notice color must be a six-digit hex color.")
+            c["notice_color"] = color.lower()
+        if "notice_logo_scroll" in q:
+            c["notice_logo_scroll"] = bool(q["notice_logo_scroll"])
+        if "maintenance" in q:
+            c["maintenance"] = bool(q["maintenance"])
+        if "maintenance_until" in q:
+            try:
+                until = float(q["maintenance_until"] or 0)
+            except (TypeError, ValueError):
+                raise ValueError("Return time must be a valid date and time.")
+            if until < 0 or until > 4102444800:
+                raise ValueError("Return time is outside the supported range.")
+            if until:
+                c["maintenance_until"] = int(until)
+            else:
+                c.pop("maintenance_until", None)
     write_json(CATALOG, c)
 
 
 def api_password(q):
     if not check_password(str(q.get("old", ""))):
-        raise ValueError("La contraseña actual no es correcta.")
+        raise ValueError("Current password is incorrect.")
     if len(str(q.get("new", ""))) < 8:
-        raise ValueError("Mínimo 8 caracteres.")
+        raise ValueError("At least 8 characters.")
     set_password(str(q["new"]))
     return {"ok": 1, "token": new_session()}
 

@@ -1,5 +1,7 @@
 #include "flim.h"
 
+#include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <zlib.h>
 
@@ -235,4 +237,226 @@ bool png_grey_palette(const uint8_t *png, size_t len, uint8_t *out) {
         p += 12 + n;
     }
     return false;
+}
+
+static uint8_t paeth(uint8_t a, uint8_t b, uint8_t c) {
+    int p = (int) a + b - c;
+    int pa = abs(p - (int) a), pb = abs(p - (int) b), pc = abs(p - (int) c);
+    return pa <= pb && pa <= pc ? a : (pb <= pc ? b : c);
+}
+
+static void rgb_to_hsv(uint8_t r8, uint8_t g8, uint8_t b8, double &h, double &s, double &v) {
+    double r = r8 / 255.0, g = g8 / 255.0, b = b8 / 255.0;
+    double mx = fmax(r, fmax(g, b)), mn = fmin(r, fmin(g, b)), d = mx - mn;
+    h = 0; s = mx == 0 ? 0 : d / mx; v = mx;
+    if (d == 0) return;
+    if (mx == r) h = 60 * fmod((g - b) / d, 6.0);
+    else if (mx == g) h = 60 * ((b - r) / d + 2);
+    else h = 60 * ((r - g) / d + 4);
+    if (h < 0) h += 360;
+}
+
+static void hsv_to_rgb(double h, double s, double v, uint8_t &r, uint8_t &g, uint8_t &b) {
+    double c = v * s, x = c * (1 - fabs(fmod(h / 60.0, 2.0) - 1)), m = v - c;
+    double rr = 0, gg = 0, bb = 0;
+    if (h < 60) { rr = c; gg = x; }
+    else if (h < 120) { rr = x; gg = c; }
+    else if (h < 180) { gg = c; bb = x; }
+    else if (h < 240) { gg = x; bb = c; }
+    else if (h < 300) { rr = x; bb = c; }
+    else { rr = c; bb = x; }
+    r = (uint8_t) (fmin(255, fmax(0, (rr + m) * 255 + 0.5)));
+    g = (uint8_t) (fmin(255, fmax(0, (gg + m) * 255 + 0.5)));
+    b = (uint8_t) (fmin(255, fmax(0, (bb + m) * 255 + 0.5)));
+}
+
+struct PngMemoryOut { uint8_t *data; size_t cap, used; };
+static bool png_memory_sink(void *ctx, const void *data, size_t n) {
+    PngMemoryOut *o = (PngMemoryOut *) ctx;
+    if (n > o->cap - o->used) return false;
+    memcpy(o->data + o->used, data, n);
+    o->used += n;
+    return true;
+}
+
+static bool png_recolor_impl(const uint8_t *png, size_t len, double hueDegrees, bool dark, int kind,
+                             uint8_t *out, size_t outCap, size_t *outLen) {
+    static const uint8_t sig[8] = {0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A};
+    if (!png || !out || !outLen || len < 33 || memcmp(png, sig, 8) != 0) return false;
+    uint32_t w = 0, h = 0;
+    size_t idatLen = 0;
+    uint8_t ihdr[13], palette[768], paletteAlpha[256];
+    memset(palette, 0, sizeof(palette));
+    memset(paletteAlpha, 255, sizeof(paletteAlpha));
+    uint32_t paletteEntries = 0, alphaEntries = 0;
+    bool gotHeader = false, gotEnd = false;
+    for (size_t p = 8; p + 12 <= len;) {
+        uint32_t n = be32(png + p);
+        if ((size_t) n > len - p - 12) return false;
+        const uint8_t *tag = png + p + 4, *data = png + p + 8;
+        if (!memcmp(tag, "IHDR", 4)) {
+            if (n != 13) return false;
+            memcpy(ihdr, data, 13); w = be32(data); h = be32(data + 4); gotHeader = true;
+        } else if (!memcmp(tag, "PLTE", 4)) {
+            if (!n || n > sizeof(palette) || n % 3) return false;
+            memcpy(palette, data, n); paletteEntries = n / 3;
+        } else if (!memcmp(tag, "tRNS", 4)) {
+            if (n > sizeof(paletteAlpha)) return false;
+            memcpy(paletteAlpha, data, n); alphaEntries = n;
+        } else if (!memcmp(tag, "IDAT", 4)) {
+            if (n > (size_t) -1 - idatLen) return false;
+            idatLen += n;
+        } else if (!memcmp(tag, "IEND", 4)) { gotEnd = true; break; }
+        p += (size_t) n + 12;
+    }
+    if (!gotHeader || !gotEnd || !idatLen || w == 0 || h == 0 || w > 512 || h > 2048 ||
+        ihdr[8] != 8 || (ihdr[9] != 6 && ihdr[9] != 3) || ihdr[10] != 0 || ihdr[11] != 0 || ihdr[12] != 0 ||
+        (ihdr[9] == 3 && !paletteEntries)) return false;
+    uint8_t inputBpp = ihdr[9] == 6 ? 4 : 1;
+    size_t stride = (size_t) w * inputBpp, rowBytes = stride + 1;
+    if ((size_t) h > (size_t) -1 / rowBytes) return false;
+    size_t rawLen = rowBytes * h;
+    uint8_t *compressed = (uint8_t *) malloc(idatLen);
+    uint8_t *raw = (uint8_t *) malloc(rawLen);
+    if (!compressed || !raw) { free(compressed); free(raw); return false; }
+    size_t cp = 0;
+    for (size_t p = 8; p + 12 <= len;) {
+        uint32_t n = be32(png + p);
+        const uint8_t *tag = png + p + 4, *data = png + p + 8;
+        if (!memcmp(tag, "IDAT", 4)) { memcpy(compressed + cp, data, n); cp += n; }
+        p += (size_t) n + 12;
+        if (!memcmp(tag, "IEND", 4)) break;
+    }
+    uLongf rawGot = (uLongf) rawLen;
+    bool ok = uncompress(raw, &rawGot, compressed, (uLong) idatLen) == Z_OK && rawGot == rawLen;
+    free(compressed);
+    if (!ok) { free(raw); return false; }
+    for (uint32_t y = 0; y < h; y++) {
+        uint8_t *row = raw + (size_t) y * rowBytes + 1;
+        const uint8_t *prev = y ? raw + (size_t) (y - 1) * rowBytes + 1 : nullptr;
+        uint8_t filter = row[-1];
+        if (filter > 4) { free(raw); return false; }
+        for (size_t i = 0; i < stride; i++) {
+            uint8_t a = i >= inputBpp ? row[i - inputBpp] : 0, b = prev ? prev[i] : 0;
+            uint8_t c = (prev && i >= inputBpp) ? prev[i - inputBpp] : 0;
+            if (filter == 1) row[i] = (uint8_t) (row[i] + a);
+            else if (filter == 2) row[i] = (uint8_t) (row[i] + b);
+            else if (filter == 3) row[i] = (uint8_t) (row[i] + ((int) a + b) / 2);
+            else if (filter == 4) row[i] = (uint8_t) (row[i] + paeth(a, b, c));
+        }
+        row[-1] = 0;
+    }
+    if (ihdr[9] == 3) {
+        size_t rgbaStride = (size_t) w * 4, rgbaRowBytes = rgbaStride + 1;
+        if ((size_t) h > (size_t) -1 / rgbaRowBytes) { free(raw); return false; }
+        size_t rgbaLen = rgbaRowBytes * h;
+        uint8_t *rgba = (uint8_t *) malloc(rgbaLen);
+        if (!rgba) { free(raw); return false; }
+        for (uint32_t y = 0; y < h; y++) {
+            const uint8_t *srcRow = raw + (size_t) y * rowBytes + 1;
+            uint8_t *dstRow = rgba + (size_t) y * rgbaRowBytes;
+            dstRow[0] = 0;
+            for (uint32_t x = 0; x < w; x++) {
+                uint8_t index = srcRow[x];
+                if (index >= paletteEntries) { free(rgba); free(raw); return false; }
+                dstRow[1 + x * 4] = palette[index * 3];
+                dstRow[2 + x * 4] = palette[index * 3 + 1];
+                dstRow[3 + x * 4] = palette[index * 3 + 2];
+                dstRow[4 + x * 4] = index < alphaEntries ? paletteAlpha[index] : 255;
+            }
+        }
+        free(raw);
+        raw = rgba;
+        stride = rgbaStride;
+        rowBytes = rgbaRowBytes;
+        rawLen = rgbaLen;
+        ihdr[9] = 6;
+    }
+    // Decode every row before changing colors, since PNG filters use the prior original row.
+    for (uint32_t y = 0; y < h; y++) {
+        uint8_t *row = raw + (size_t) y * rowBytes + 1;
+        for (size_t i = 0; i < stride; i += 4) {
+            if (!row[i + 3]) continue;
+            double hue, sat, val;
+            rgb_to_hsv(row[i], row[i + 1], row[i + 2], hue, sat, val);
+            if (kind < 4 && sat >= 0.16 && hue >= 5 && hue <= 65)
+                hsv_to_rgb(hueDegrees, sat, val, row[i], row[i + 1], row[i + 2]);
+
+            if (!dark) continue;
+            if (kind == 4 || kind == 5 || kind == 6) {
+                int r = row[i], g = row[i + 1], b = row[i + 2];
+                int hi = r > g ? r : g; if (b > hi) hi = b;
+                int lo = r < g ? r : g; if (b < lo) lo = b;
+                int lum = (r + g + b) / 3;
+                if (hi - lo > 110) continue;
+                if (kind == 4) {
+                    if (lum < 105) continue;
+                    row[i] = 37; row[i + 1] = 44; row[i + 2] = 56;
+                } else {
+                    if (lum < 35) continue;
+                    int shade = kind == 5 ? 58 + (lum * 34 + 127) / 255
+                                          : 65 + (lum * 30 + 127) / 255;
+                    row[i] = (uint8_t) (shade - 5);
+                    row[i + 1] = (uint8_t) shade;
+                    row[i + 2] = (uint8_t) (shade + 10);
+                }
+                continue;
+            }
+            uint32_t x = (uint32_t) (i / 4);
+            bool iconPixel = kind != 1 ||
+                ((y >= 518 && y < 630 && x < 55) || (y >= 630 && y < 674 && x < 50) ||
+                 (y >= 718 && y < 880 && x < 66) || (y >= 924 && y < 1080 && x < 55));
+            if (!iconPixel) continue;
+            int r = row[i], g = row[i + 1], b = row[i + 2];
+            int hi = r > g ? r : g; if (b > hi) hi = b;
+            int lo = r < g ? r : g; if (b < lo) lo = b;
+            int lum = (r + g + b) / 3;
+            if (lum >= 105 && hi - lo <= 110) {
+                int shade = 166 + ((lum - 105) * 34 + 75) / 150;
+                if (shade < 166) shade = 166;
+                if (shade > 200) shade = 200;
+                row[i] = (uint8_t) shade;
+                row[i + 1] = (uint8_t) (shade + 3);
+                row[i + 2] = (uint8_t) (shade + 8);
+            } else if (lum < 70 && hi - lo <= 50) {
+                // Lift near-black sprite details (button icons and their glossy edges) off the
+                // dark background without changing the untouched pixels around the sprites.
+                int shade = 58 + lum / 7;
+                row[i] = (uint8_t) shade;
+                row[i + 1] = (uint8_t) (shade + 5);
+                row[i + 2] = (uint8_t) (shade + 12);
+            }
+        }
+    }
+    uLongf deflatedCap = compressBound((uLong) rawLen);
+    uint8_t *deflated = (uint8_t *) malloc(deflatedCap);
+    if (!deflated) { free(raw); return false; }
+    uLongf deflatedLen = deflatedCap;
+    ok = compress2(deflated, &deflatedLen, raw, (uLong) rawLen, 6) == Z_OK;
+    free(raw);
+    if (!ok) { free(deflated); return false; }
+    PngMemoryOut mem = {out, outCap, 0};
+    PngOut pngOut = {png_memory_sink, &mem};
+    ok = png_memory_sink(&mem, sig, 8) && png_chunk(pngOut, "IHDR", ihdr, 13) &&
+         png_chunk(pngOut, "IDAT", deflated, (uint32_t) deflatedLen) && png_chunk(pngOut, "IEND", nullptr, 0);
+    free(deflated);
+    if (ok) *outLen = mem.used;
+    return ok;
+}
+
+bool png_recolor_orange(const uint8_t *png, size_t len, double hueDegrees,
+                        uint8_t *out, size_t outCap, size_t *outLen) {
+    return png_recolor_impl(png, len, hueDegrees, false, 0, out, outCap, outLen);
+}
+
+bool png_recolor_orange_dark(const uint8_t *png, size_t len, double hueDegrees, int kind,
+                             uint8_t *out, size_t outCap, size_t *outLen) {
+    if (kind < 1 || kind > 3) return false;
+    return png_recolor_impl(png, len, hueDegrees, true, kind, out, outCap, outLen);
+}
+
+bool png_dark_review_asset(const uint8_t *png, size_t len, int kind,
+                           uint8_t *out, size_t outCap, size_t *outLen) {
+    if (kind < 4 || kind > 6) return false;
+    return png_recolor_impl(png, len, 30.0, true, kind, out, outCap, outLen);
 }

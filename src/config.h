@@ -7,6 +7,7 @@
 #define LOCAL_PORT 8571                     // in-eShop local server (Mii, music, downloads)
 // Global reviews (reviews/worker.js on Cloudflare): Homebrew App Store apps and the default store's apps.
 #define REVIEWS_HOST "eshop-u-reviews.mirnuvikiara.workers.dev"
+#define LANG_MIGRATION_VER "1.4.2"
 
 struct Config {
     bool enabled           = true;
@@ -16,6 +17,8 @@ struct Config {
     int port               = 80;
     char bgm[40]           = "auto";     // auto | BGM_WOOD_MAIN | BGM_WOOD_SETTING | BGM_WOOD_BOOT_0 | sd:<name>
     bool assets            = true;       // get the original eShop images on the console (assets.cpp)
+    char lang[8]           = "en";       // es | en | fr | de | it | pt | nl | ja
+    char lang_ver[16]      = "";         // version that last applied one-time console language migration
 };
 
 extern Config g_cfg;
