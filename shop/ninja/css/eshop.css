@@ -309,7 +309,7 @@ body.no-top #main { padding-top: 62px; }
 .mm2-mii { position: absolute; left: 10px; top: 4px; width: 112px; height: 112px; border-radius: 10px; background: #fff; border: 1px solid #d0d0d0; }
 .mm2-name { position: absolute; left: 150px; top: 14px; font-size: 26px; color: #333; }
 .mm2-bal { position: absolute; left: 150px; top: 64px; font-size: 22px; color: #555; }
-.mm2-bal b { font-size: 30px; font-weight: normal; color: #333; margin-left: 6px; }
+.mm2-bal b { font-size: 30px; font-weight: normal; color: #333; margin-left: 6px; white-space: nowrap; }
 .mm2-funds { position: absolute; left: 560px; top: 18px; min-width: 380px; }
 .mm2-text { text-align: center; font-size: 22px; color: #444; margin: 6px 0 12px; }
 .sel-text { text-align: center; font-size: 22px; color: #444; margin: 26px 0 26px; }
@@ -600,6 +600,8 @@ body { background: #fcfcfc url(../img/native/bg.png) no-repeat 0 0; background-a
 #side-home { height: 124px; padding-top: 14px; border-top: 0; border-radius: 0 60px 0 0; }
 #side-mymenu { height: 146px; padding-top: 16px; }
 .side-label { font-size: 22px; line-height: 24px; text-shadow: 0 2px 2px #fff; }
+#side-balance #balance { display: inline-block; max-width: 145px; overflow: hidden; white-space: nowrap; vertical-align: bottom; font-size: 20px; }
+.fund-head b, .erow-price, .tp-price, .tp2-price, .vb-price { white-space: nowrap; }
 .side-item:focus, .side-item.pressed, .side-item:active, .side-item.side-bottom.light:focus, .side-item.side-bottom.light.pressed {
   background: #e1e1e1; background: -webkit-linear-gradient(top, #d2d2d2 0%, #e1e1e1 13%, #f0f0f0 100%); box-shadow: none; }
 .side-item:focus .side-label, .side-item.pressed .side-label, .side-item:active .side-label { color: #ff7d00; }

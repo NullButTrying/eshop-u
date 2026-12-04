@@ -2075,12 +2075,27 @@
     if (!rate) return null;
     cents = Number(cents);
     if (!isFinite(cents)) return null;
-    var value = Math.abs(cents / 100 * rate), digits = opt.decimals;
+    var value = Math.abs(cents / 100 * rate), digits = opt.decimals, unit = '', scale = 1;
     if (!isFinite(value) || value >= 1e21) return null;
+    if (value >= 1e12) { unit = 'T'; scale = 1e12; }
+    else if (value >= 1e9) { unit = 'B'; scale = 1e9; }
+    else if (value >= 1e6) { unit = 'M'; scale = 1e6; }
+    else if (value >= 1e3) { unit = 'K'; scale = 1e3; }
+    if (unit) {
+      value /= scale;
+      digits = value >= 100 ? 0 : (value >= 10 ? 1 : 2);
+    }
     var fixed = value.toFixed(digits).split('.');
-    fixed[0] = fixed[0].replace(/\B(?=(\d{3})+(?!\d))/g, ',');
-    var number = fixed[0] + (digits ? '.' + fixed[1] : '');
-    return (cents < 0 ? '-' : '') + (opt.prefix || '') + number + (opt.suffix || '');
+    if (unit) {
+      if (fixed.length > 1) {
+        fixed[1] = fixed[1].replace(/0+$/, '');
+        if (!fixed[1]) fixed.pop();
+      }
+    } else fixed[0] = fixed[0].replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+    var number = fixed[0] + (fixed[1] ? '.' + fixed[1] : '') + unit;
+    var prefix = opt.prefix || '';
+    if (unit) prefix = prefix.replace(/\s+$/, '');
+    return (cents < 0 ? '-' : '') + prefix + number + (opt.suffix || '');
   }
   function money(c) { return formatCurrency(c, CURRENCY) || formatCurrency(c, 'USD'); }
   function ccName(t) { for (var i = 0; i < CC_TYPES.length; i++) if (CC_TYPES[i][0] === t) return CC_TYPES[i][1]; return t; }

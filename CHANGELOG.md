@@ -4,6 +4,7 @@
 
 - Moved currency-rate updates to the global publishing server; the Wii U reads rates from global store data without contacting a rate API.
 - Removed the plugin's exchange-rate network endpoint and client requests.
+- Abbreviated large converted amounts so currency values fit the Wii U balance and app layouts.
 
 ## 1.4.3
 
