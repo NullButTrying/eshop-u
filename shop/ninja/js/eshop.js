@@ -1694,9 +1694,6 @@
   }
 
   views.settings = function () {
-    // Fetch exchange rates only after the user opens Settings. Avoid extra TLS and network work
-    // while the Wii U applet is still loading its catalog and artwork.
-    refreshExchangeRates(false);
     var h = crumb(T('settings_btn')), i;
     h += '<div class="group-title">' + esc(T('language')) + '</div><div class="lang-grid">';
     for (i = 0; i < LANGS.length; i++) h += link('lang-btn raised' + (i === LANG ? ' sel' : ''), 'lang', LANGS[i].id, esc(LANGS[i].name) + (i === LANG ? '<span class="tick ico-check"></span>' : ''));
@@ -1725,7 +1722,7 @@
       h += '<div class="note currency-rate">' + esc(T('currency_rate', formatCurrency(100, CURRENCY), FX_CACHE.updated || '')) + '</div>';
     else if (CURRENCY !== 'USD' || !FX_CACHE || !FX_CACHE.rates)
       h += '<div class="note currency-rate">' + esc(T('currency_wait')) + '</div>';
-    h += '<div class="note currency-credit">Exchange rates by <a href="https://www.exchangerate-api.com" target="_blank">ExchangeRate-API.com</a>.</div>';
+    h += '<div class="note currency-credit">' + esc(T('currency_server')) + '</div>';
     var cur = (PLUG && PLUG.bgm) || load('bgm', 'auto'), list = bgmList();
     h += '<div class="group-title">' + esc(T('music')) + '</div>';
     if (PLUG) h += '<div class="note">' + esc(T('season_now', seasonName(PLUG.season))) + ' ' +
@@ -2060,8 +2057,8 @@
   ];
   var CURRENCY = load('currency', 'USD');
   if (!CURRENCIES.some(function (c) { return c.code === CURRENCY; })) CURRENCY = 'USD';
-  var FX_CACHE = load('currency_rates', null), FX_REQUEST = false, FX_XHR = null, FX_TOKEN = 0;
-  if (!FX_CACHE || !FX_CACHE.rates || typeof FX_CACHE.rates !== 'object') FX_CACHE = null;
+  // Rates arrive with global.json from the store server. The Wii U never contacts a rate API.
+  var FX_CACHE = null;
   var CC_PENDING = null, CC_BUSY = false;
   var CC_TYPES = [['visa', 'Visa'], ['mc', 'MasterCard'], ['amex', 'American Express'], ['disc', 'Discover'], ['jcb', 'JCB']];
   function currencyOption(code) {
@@ -2076,62 +2073,16 @@
   function formatCurrency(cents, code) {
     var opt = currencyOption(code || CURRENCY), rate = currencyRate(opt.code);
     if (!rate) return null;
-    var value = Math.abs(cents / 100 * rate), digits = opt.decimals, fixed = value.toFixed(digits).split('.');
+    cents = Number(cents);
+    if (!isFinite(cents)) return null;
+    var value = Math.abs(cents / 100 * rate), digits = opt.decimals;
+    if (!isFinite(value) || value >= 1e21) return null;
+    var fixed = value.toFixed(digits).split('.');
     fixed[0] = fixed[0].replace(/\B(?=(\d{3})+(?!\d))/g, ',');
     var number = fixed[0] + (digits ? '.' + fixed[1] : '');
     return (cents < 0 ? '-' : '') + (opt.prefix || '') + number + (opt.suffix || '');
   }
   function money(c) { return formatCurrency(c, CURRENCY) || formatCurrency(c, 'USD'); }
-  function refreshExchangeRates(force) {
-    if (FX_REQUEST) return;
-    var now = new Date().getTime(), fetched = FX_CACHE ? Number(FX_CACHE.fetched) || 0 : 0;
-    if (!force && fetched && now - fetched < 24 * 60 * 60 * 1000) return;
-    if (!force && now < (Number(load('currency_retry_at', 0)) || 0)) return;
-    FX_REQUEST = true;
-    var token = ++FX_TOKEN;
-    function failed() {
-      if (token !== FX_TOKEN || !FX_REQUEST) return;
-      FX_REQUEST = false;
-      FX_XHR = null;
-      save('currency_retry_at', new Date().getTime() + 30 * 60 * 1000);
-      if (!dialogOpen) route();
-    }
-    function received(j) {
-      if (token !== FX_TOKEN || !FX_REQUEST) return;
-      if (!j || j.result !== 'success' || j.base_code !== 'USD' || !j.rates) { failed(); return; }
-      var rates = { USD: 1 };
-      for (var i = 0; i < CURRENCIES.length; i++) {
-        var code = CURRENCIES[i].code, rate = Number(j.rates[code]);
-        if (rate > 0 && isFinite(rate)) rates[code] = rate;
-      }
-      if (Object.keys(rates).length < 2) { failed(); return; }
-      FX_CACHE = { rates: rates, updated: String(j.time_last_update_utc || ''), fetched: new Date().getTime() };
-      save('currency_rates', FX_CACHE);
-      save('currency_retry_at', 0);
-      FX_REQUEST = false;
-      FX_XHR = null;
-      setBalance();
-      if (!dialogOpen) route();
-    }
-    if (PLUG) {
-      api('/exchange-rates', received, 30000, LOCAL);
-      return;
-    }
-    var x = new XMLHttpRequest();
-    FX_XHR = x;
-    var timer = setTimeout(function () { if (token === FX_TOKEN && FX_REQUEST) { try { x.abort(); } catch (e) {} failed(); } }, 12000);
-    x.onreadystatechange = function () {
-      if (x.readyState !== 4) return;
-      clearTimeout(timer);
-      if (x.status !== 200) { failed(); return; }
-      var j = null;
-      try { j = JSON.parse(x.responseText); } catch (e) {}
-      received(j);
-    };
-    x.onerror = function () { clearTimeout(timer); failed(); };
-    try { x.open('GET', 'https://open.er-api.com/v6/latest/USD', true); x.send(null); }
-    catch (e) { clearTimeout(timer); failed(); }
-  }
   function ccName(t) { for (var i = 0; i < CC_TYPES.length; i++) if (CC_TYPES[i][0] === t) return CC_TYPES[i][1]; return t; }
   function ccLabel(c) { return c ? ccName(c.type) + ' ****' + c.last4 : ''; }
   function setBalance() {
@@ -2772,7 +2723,6 @@
           save('currency', CURRENCY);
           setBalance();
           sound('decide');
-          if (CURRENCY !== 'USD' && !currencyRate(CURRENCY)) refreshExchangeRates(true);
           route();
           return;
         }
@@ -3017,6 +2967,11 @@
       report('global:' + (g ? 'ok' : 'http-' + x.status), true);
       if (g && g.news_rev) { GREV = g.news_rev; newsSeen(); }
       if (g) {
+        if (g.exchange_rates && g.exchange_rates.base_code === 'USD' &&
+            g.exchange_rates.rates && typeof g.exchange_rates.rates === 'object') {
+          FX_CACHE = { rates: g.exchange_rates.rates, updated: String(g.exchange_rates.updated || '') };
+          setBalance();
+        }
         GNOTICE_COLOR = /^#[0-9a-f]{6}$/i.test(g.notice_color || '') ? g.notice_color : '#e05a00';
         GNOTICE_LOGO = !!g.notice_logo_scroll;
         GMAINTENANCE = !!g.maintenance;

@@ -2,8 +2,8 @@
 
 ## 1.4.4
 
-- Prevented exchange-rate requests from running during storefront startup, reducing TLS and network work while the Wii U applet loads.
-- Reduced the exchange-rate response buffer to match the provider's small JSON response and lower plugin memory use.
+- Moved currency-rate updates to the global publishing server; the Wii U reads rates from global store data without contacting a rate API.
+- Removed the plugin's exchange-rate network endpoint and client requests.
 
 ## 1.4.3
 
