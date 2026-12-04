@@ -6,4 +6,5 @@ source /etc/profile.d/devkitpro.sh
 cd "$(dirname "$0")/.."
 make clean >/dev/null
 make
+python3 scripts/update_plugin_update_static.py
 ls -l eshop-u.wps
