@@ -55,7 +55,7 @@
 
 WUPS_PLUGIN_NAME("eShop-U");
 WUPS_PLUGIN_DESCRIPTION("Native eShop applet with custom content");
-WUPS_PLUGIN_VERSION("v1.4.4");
+WUPS_PLUGIN_VERSION("v1.4.5");
 WUPS_PLUGIN_AUTHOR("eithancrea");
 WUPS_PLUGIN_LICENSE("MIT");
 

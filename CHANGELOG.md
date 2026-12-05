@@ -1,5 +1,14 @@
 # Release notes
 
+## 1.4.5
+
+- Added the Archived Videos shelf with search, Nintendo and Switch collections, genre pages, cover art, and high/low quality playback.
+- Routed Wii U video byte-range requests through the local plugin so playback and seeking use the store's same-origin connection. Added retry guidance for error 11-2052: change quality, try Low first, and retry.
+- Added the archived video catalog importer, same-origin cover thumbnails, local Python streaming support, and setup/playback notes in `docs/ARCHIVED_VIDEOS.md`.
+- Added a ready-to-run `eshop-u-server-v1.4.5.zip` release bundle with the PC server, storefront, admin portal, and documentation.
+- Improved the PC portal's archived video paths, Nintendo interface sprites, review artwork, and top bar/category styling.
+- Disabled experimental QR scanning and PC-to-Wii U handoff.
+
 ## 1.4.4
 
 - Moved currency-rate updates to the global publishing server; the Wii U reads rates from global store data without contacting a rate API.

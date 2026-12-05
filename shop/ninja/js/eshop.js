@@ -8,7 +8,7 @@
  * Catalog: catalog.json (this store) + the Homebrew App Store list (hb-app.store), read through /__hbas__/.
  */
 (function () {
-  var VERSION = '1.4.4';
+  var VERSION = '1.4.10';
 
   // ------------------------------------------------------------------ utils
   function $(id) { return document.getElementById(id); }
@@ -30,11 +30,54 @@
   function addClass(el, c) { if (!hasClass(el, c)) el.className = (el.className + ' ' + c).replace(/^\s+/, ''); }
   function delClass(el, c) { el.className = (' ' + el.className + ' ').replace(' ' + c + ' ', ' ').replace(/^\s+|\s+$/g, ''); }
 
+  var PC_WEB = /(^|\.)eshop-u\.surge\.sh$/i.test(location.hostname) || /(?:^|[?&])preview=1(?:&|$)/.test(location.search || '');
+  var ARCHIVE_PROXY = false, ARCHIVE_PROXY_PROBED = PC_WEB;
+  function probeArchiveProxy() {
+    if (PC_WEB) return;
+    var x = new XMLHttpRequest();
+    x.onreadystatechange = function () {
+      if (x.readyState !== 4) return;
+      ARCHIVE_PROXY = x.status === 200 && x.responseText === 'archive-proxy-v1';
+      ARCHIVE_PROXY_PROBED = true;
+      if (parseHash().view === 'archive-video') route();
+    };
+    try { x.open('GET', '/__plugin__/archive-proxy', true); x.send(null); }
+    catch (e) { ARCHIVE_PROXY_PROBED = true; }
+  }
+  probeArchiveProxy();
+  var HBAS_MEDIA = PC_WEB ? 'https://wiiu.cdn.fortheusers.org' : '/__hbas__';
+  var PC_GUEST = '';
+  if (PC_WEB) {
+    try {
+      PC_GUEST = localStorage.getItem('eshopu.pc_guest') || '';
+      if (!/^guest_[a-f0-9]{10}$/.test(PC_GUEST)) {
+        PC_GUEST = 'guest_' + (Math.random().toString(16) + '00000').substr(2, 5) + (Math.random().toString(16) + '00000').substr(2, 5);
+        localStorage.setItem('eshopu.pc_guest', PC_GUEST);
+      }
+    } catch (e) { PC_GUEST = 'guest_' + (Math.random().toString(16) + '00000').substr(2, 5) + (Math.random().toString(16) + '00000').substr(2, 5); }
+  }
+
   // Beacon to the PC server log (/__eshopu__/event?e=...)
   var reported = {};
   function report(ev, once) {
     if (once) { if (reported[ev]) return; reported[ev] = 1; }
     try { new Image().src = '/__eshopu__/event?e=' + encodeURIComponent(ev) + '&t=' + new Date().getTime(); } catch (e) {}
+    if (PC_WEB && PC_GUEST) {
+      var what = '', item = '';
+      if (/^ui-start:/.test(ev)) what = 'store-open';
+      else if (/^buy:/.test(ev)) { what = 'buy'; item = ev.split(':')[1] || ''; }
+      else if (/^guest-credit:/.test(ev)) what = 'guest-credit';
+      else if (/^pc-download:/.test(ev)) { what = 'download'; item = ev.split(':')[1] || ''; }
+      if (what) try {
+        var last = parseInt(localStorage.getItem('eshopu.pc_event_' + what) || '0', 10) || 0;
+        var now = new Date().getTime();
+        if (now - last > 4000) {
+          localStorage.setItem('eshopu.pc_event_' + what, String(now));
+          new Image().src = 'https://eshop-u-reviews.mirnuvikiara.workers.dev/event?user=' + encodeURIComponent(PC_GUEST) +
+            '&name=PC%20Guest&what=' + encodeURIComponent(what) + '&id=' + encodeURIComponent(item) + '&t=' + now;
+        }
+      } catch (e) {}
+    }
   }
   window.onerror = function (msg, url, line) { report('js-error:' + msg + '@' + line); };
   report('ui-start:' + VERSION);
@@ -77,14 +120,42 @@
     var spriteSet = 'menu' + sprite + (DARK_MODE ? '-dark' : '');
     var topSet = 'top' + sprite + (DARK_MODE ? '-dark' : '');
     var pageSet = 'pagination' + sprite + (DARK_MODE ? '-dark' : '');
-    var css = '#top-search,.top-search{border-color:' + c.main + '!important;}' +
+    // Nintendo's legacy CDN now rejects direct browser requests; load the archived originals directly
+    // from their existing public asset source instead of publishing copied Nintendo images here.
+    var nativeUi = 'https://raw.githubusercontent.com/Greeeeen-lol/Greeeeen-lol.github.io/main/geisha_wup.cdn.nintendo.net/geisha-wup.cdn.nintendo.net/geisha/image/';
+    var menuSprite = 'url(' + nativeUi + 'menu-s86d7c3ff7b.png)';
+    var topSprite = 'url(' + nativeUi + 'top-sf60fceedc4.png)';
+    var pageSprite = 'url(' + nativeUi + 'pagination-s043213fe99.png)';
+    var iconFilter = 'hue-rotate(' + (c.iconHue || 0) + 'deg)' + (DARK_MODE ? ' brightness(1.32)' : '');
+    var pcIcons = PC_WEB ?
+      '#side .hint{background-image:' + menuSprite + '!important;background-repeat:no-repeat!important;background-size:auto!important;color:transparent!important;}' +
+      '#side-home .hint{background-position:0 -430px!important;}#side-mymenu .hint{background-position:0 -474px!important;}' +
+      '#side-balance .hint{background-position:0 -880px!important;}#side-search .hint{background-position:0 -674px!important;}#side-back .hint{background-position:0 -386px!important;}' +
+      '#side-balance .side-ico{width:64px!important;height:54px!important;background-image:' + menuSprite + '!important;background-repeat:no-repeat!important;background-position:0 -718px!important;background-size:auto!important;}' +
+      '#side-balance:focus .side-ico,#side-balance.pressed .side-ico,#side-balance:active .side-ico{background-position:0 -826px!important;}' +
+      '#side-search .side-ico{width:52px!important;height:52px!important;background-image:' + menuSprite + '!important;background-repeat:no-repeat!important;background-position:0 -924px!important;background-size:auto!important;}' +
+      '#side-search:focus .side-ico,#side-search.pressed .side-ico,#side-search:active .side-ico{background-position:0 -1028px!important;}' +
+      '#side-back .ico-back{width:50px!important;height:56px!important;background-image:' + menuSprite + '!important;background-repeat:no-repeat!important;background-position:0 -518px!important;background-size:auto!important;}' +
+      '#side-back:focus .ico-back,#side-back.pressed .ico-back,#side-back:active .ico-back{background-position:0 -574px!important;}' +
+      '#side-back .ico-close{width:42px!important;height:44px!important;background-image:' + menuSprite + '!important;background-repeat:no-repeat!important;background-position:0 -630px!important;background-size:auto!important;}' +
+      '#side .hint,#side-balance .side-ico,#side-search .side-ico,#side-back .side-ico,#topbar .top-ico,.pg-arrow{-webkit-filter:' + iconFilter + '!important;filter:' + iconFilter + '!important;}' +
+      /* Keep the original eShop sprite sheet on the PC portal too. The PC rule in
+         eshop.css must keep its native pixel size or the sheet gets squeezed into
+         each icon box after the page switches to PC layout. */
+      '#topbar .top-ico{background-image:' + topSprite + '!important;background-repeat:no-repeat!important;background-size:auto!important;}' +
+      '#topbar .ico-pencil{background-position:0 0!important;}#topbar .ico-charts{background-position:0 -123px!important;}#topbar .ico-news{background-position:0 -38px!important;}' +
+      '#topbar .top-search .ico-search-o{background-position:0 -165px!important;}' +
+      '.pg-arrow{background-image:' + pageSprite + '!important;background-repeat:no-repeat!important;background-size:auto!important;position:static!important;}' +
+      '.pg-prev{background-position:0 -122px!important;}.pg-next{background-position:0 -184px!important;}' +
+      '.pg-prev:focus,.pg-prev.pressed{background-position:0 -246px!important;}.pg-next:focus,.pg-next.pressed{background-position:0 -308px!important;}' :
       '#side .hint,#side-balance .side-ico,#side-search .side-ico,#side-back .side-ico.ico-back,#side-back .side-ico.ico-close,.vw-close{' +
       'background-image:url(/ninja/img/geisha/' + spriteSet + '.png?v=136)!important;}' +
       (DARK_MODE ? 'body.dark-mode #side-back .side-ico.ico-back,body.dark-mode #side-back:focus .side-ico.ico-back,' +
         'body.dark-mode #side-back.pressed .side-ico.ico-back,body.dark-mode #side-back:active .side-ico.ico-back{' +
         'background-image:url(/ninja/img/geisha/' + spriteSet + '.png?v=136)!important;}' : '') +
       '#topbar .top-ico{background-image:url(/ninja/img/geisha/' + topSet + '.png?v=134)!important;}' +
-      '.pg-arrow{background-image:url(/ninja/img/geisha/' + pageSet + '.png?v=134)!important;}' +
+      '.pg-arrow{background-image:url(/ninja/img/geisha/' + pageSet + '.png?v=134)!important;}';
+    var css = '#top-search,.top-search{border-color:' + c.main + '!important;}' + pcIcons +
       (DARK_MODE ? 'body.dark-mode #side .hint{background-image:url(/ninja/img/geisha/menu' + sprite + '.png?v=136)!important;}' : '') +
       '.badge{color:' + c.text + '!important;}.tp-stars{color:' + c.light + '!important;}' +
       '.lrow .rank{color:' + c.main + '!important;}.lrow.sel{border-color:' + c.main + '!important;}' +
@@ -117,7 +188,7 @@
     var iconNames = ['home','pencil','charts','news','check','list','download','gear','activity','funds','music','dpad','search-o'];
     var iconCss = '', ii;
     for (ii = 0; ii < iconNames.length; ii++)
-      iconCss += '.ico-' + iconNames[ii] + '{background-image:url(/ninja/img/' + iconNames[ii] + sprite + (DARK_MODE ? '-dark' : '') + '.svg?v=134)!important;-webkit-filter:none!important;filter:none!important;}';
+      iconCss += '.ico-' + iconNames[ii] + '{background-image:url(/ninja/img/' + iconNames[ii] + sprite + (DARK_MODE ? '-dark' : '') + '.svg?v=156)!important;-webkit-filter:none!important;filter:none!important;}';
     iconCss += '.fi-prepaid{background-image:url(/ninja/img/geisha/ico_money06_prepaid' + sprite + '.png?v=134)!important;-webkit-filter:none!important;filter:none!important;}' +
       '.fi-credit{background-image:url(/ninja/img/geisha/ico_money06_credit' + sprite + '.png?v=134)!important;-webkit-filter:none!important;filter:none!important;}';
     css += iconCss;
@@ -332,7 +403,7 @@
     x.send(null);
   }
 
-  // The user's Mii: from the plugin (console account), else the PC server's copy, else a generic one.
+  // The user's Mii: from the plugin (console account), else the PC server's copy.
   function getPid() {
     try {
       var n = window.wiiuNNA;
@@ -344,13 +415,22 @@
     } catch (e) { return null; }
   }
   var PID = getPid();
-  var MII = 'img/mii.svg';
+  var MII = '';
+  function miiImg(className, src) {
+    return '<img class="' + className + '"' + (src ? ' src="' + esc(src) + '"' : '') +
+      ' onerror="this.onerror=null;this.removeAttribute(\'src\')" alt="">';
+  }
   function loadMii() {
     var list = [];
     if (PLUG) list.push(LOCAL + '/mii.bmp?t=' + new Date().getTime());
     if (PID) list.push('/mii/' + PID + '.png');
     var im = new Image(), i = 0;
-    function next() { if (i < list.length) im.src = list[i++]; }
+    function next() {
+      if (i < list.length) { im.src = list[i++]; return; }
+      var side = $('mii-side'); if (side) side.removeAttribute('src');
+      var all = document.getElementsByTagName('img');
+      for (var k = 0; k < all.length; k++) if (hasClass(all[k], 'mm2-mii')) all[k].removeAttribute('src');
+    }
     im.onload = function () {
       MII = im.src;
       uploadMii(MII);
@@ -381,6 +461,8 @@
   var data = { title: 'eShop-U', balance: '$0.00', items: [], news: [], sections: [] };
   var byId = {};
   var HB = [];          // Homebrew App Store items
+  var ARCHIVE_DATA = null, ARCHIVE_LOADING = false, ARCHIVE_ERROR = false, ARCHIVE_QUALITY = {};
+  var ARCHIVE_QUERY = '', ARCHIVE_SEARCH_PAGE = 1;
   var HB_OK = false;
   var HB_CATS = ['aroma', 'game', 'emu', 'tool', 'advanced', 'legacy', 'concept', '_misc'];
   var wish = load('wish', {});
@@ -393,7 +475,7 @@
   function hbItem(p) {
     var n = p.name, b = String(p.binary || '').toLowerCase();
     var shots = [];
-    for (var i = 1; i <= (p.screens || 0) && i <= 6; i++) shots.push(HBAS + '/packages/' + n + '/screen' + i + '.png');
+    for (var i = 1; i <= (p.screens || 0) && i <= 6; i++) shots.push(HBAS_MEDIA + '/packages/' + n + '/screen' + i + '.png');
     return {
       id: 'hb:' + n, hb: true, name: p.title || n, publisher: p.author || '', category: p.category || '_misc',
       genre: T('cat_' + (p.category || '_misc')), version: p.version, release: p.updated, license: p.license,
@@ -402,19 +484,22 @@
       size: (p.extracted || p.filesize) ? (((p.extracted || p.filesize) / 1024).toFixed(1) + ' MB') : '',
       description: String(p.details || p.description || '').replace(/\\n/g, '\n'),
       url: /^https?:\/\/[^\s"<>]+$/.test(p.url || '') ? p.url : '',
-      icon: HBAS + '/packages/' + n + '/icon.png', banner: HBAS + '/packages/' + n + '/screen.png', screens: shots,
-      download: { pkg: n, md5: p.md5 || '', ver: p.version || '', size: (p.filesize || 0) * 1024 }
+      icon: HBAS_MEDIA + '/packages/' + n + '/icon.png', banner: HBAS_MEDIA + '/packages/' + n + '/screen.png', screens: shots,
+      binary: p.binary || '',
+      download: { pkg: n, binary: p.binary || '', md5: p.md5 || '', ver: p.version || '', size: (p.filesize || 0) * 1024 }
     };
   }
   // Infer square vs. rectangular Homebrew App Store icons from the actual image size.
   // Keep only a few requests active at once so large catalogs do not flood the console.
   function detectHbasIconShapes() {
-    var queue = HB.slice(0), next = 0, active = 0, changed = false, total = queue.length;
+    // Probe only the first visible shelf after initial paint. Older Wii U WebKit
+    // can stall when hundreds of image dimensions are requested at startup.
+    var queue = HB.slice(0, 16), next = 0, active = 0, changed = false, total = queue.length;
     function finish() {
-      if (next >= total && active === 0 && changed) route();
+      if (next >= total && active === 0 && changed && parseHash().view === 'home') route();
     }
     function pump() {
-      while (active < 4 && next < total) {
+      while (active < 2 && next < total) {
         (function (it) {
           var im = new Image();
           active++;
@@ -434,7 +519,7 @@
       }
       finish();
     }
-    pump();
+    setTimeout(pump, 900);
   }
   function loadHbas(done) {
     var x = new XMLHttpRequest();
@@ -508,13 +593,18 @@
     for (var i = 0; i < list.length && (!max || i < max); i++) h += tileHtml(list[i]);
     return h + '</div>';
   }
-  function seeAll(cat, n) { return '<div class="see-all">' + link('btn-white small', 'cat', cat, T('seeall', n)) + '</div>'; }
+  function seeAll(key, n, sort) { return '<div class="see-all">' + link('btn-white small', 'list', key + '|' + (sort || 'dl') + '|1', esc(T('seeall', n))) + '</div>'; }
 
   // ---- Lists (categories, charts, search, wish list). key: 'top' | 'new' | 'cat:<c>' | 'wish' | 'q:<text>'
   var CAT_COLOR = { top: '#e8862a', 'new': '#2fa3d6', aroma: '#7b4fc9', game: '#e0532f', tool: '#2a8fd6', legacy: '#4a9a3a', emu: '#d6a21a',
     advanced: '#5a5a5a', concept: '#1aa39a', _misc: '#8a8a8a', wish: '#e0457b' };
   var PER_PAGE = 10;
-  function dateNum(s) { var m = /^(\d+)\/(\d+)\/(\d+)$/.exec(s || ''); return m ? +m[3] * 10000 + +m[2] * 100 + +m[1] : 0; }
+  function dateNum(s) {
+    var m = /^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/.exec(s || '');
+    if (m) return +m[1] * 10000 + +m[2] * 100 + +m[3];
+    m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(s || '');
+    return m ? +m[3] * 10000 + +m[2] * 100 + +m[1] : 0;
+  }
   function sortList(l, how) {
     l = l.slice(0);
     if (how === 'name') l.sort(function (a, b) { return a.name.toLowerCase() < b.name.toLowerCase() ? -1 : 1; });
@@ -524,7 +614,8 @@
   }
   function listTitle(key) {
     if (key === 'top') return T('popular');
-    if (key === 'new') return T('newest');
+    if (key === 'new') return T('chart_new');
+    if (key === 'own') return T('mine');
     if (key === 'wish') return T('wish_sec');
     if (key.indexOf('cat:') === 0) return T('cat_' + key.substr(4));
     if (key.indexOf('own:') === 0) return ownCatName(key.substr(4));
@@ -535,6 +626,7 @@
   function listItems(key) {
     var l = [], i;
     if (key === 'top' || key === 'new') l = HB.slice(0);
+    else if (key === 'own') { for (i = 0; i < data.items.length; i++) if (!data.items[i].hb) l.push(data.items[i]); }
     else if (key === 'wish') { for (i = 0; i < data.items.length; i++) if (wish[data.items[i].id]) l.push(data.items[i]); }
     else if (key.indexOf('cat:') === 0) l = hbCat(key.substr(4));
     else if (key.indexOf('own:') === 0) { for (i = 0; i < data.items.length; i++) if (!data.items[i].hb && data.items[i].category === key.substr(4)) l.push(data.items[i]); }
@@ -625,12 +717,12 @@
     if (!hbTried) return h + '<div class="empty">' + esc(T('loading')) + '</div>';
     var l = sortList(filter === 'all' ? HB : hbCat(filter), type === 'new' ? 'new' : 'dl').slice(0, 50);
     var pages = Math.max(1, Math.ceil(l.length / PER_PAGE));
-    for (var i = (page - 1) * PER_PAGE; i < l.length && i < page * PER_PAGE; i++) h += eRow(l[i], i + 1);
     if (pages > 1) {
       h += '<div class="pager">';
       for (var q = 1; q <= pages; q++) h += link('pg' + (q === page ? ' on' : ''), 'charts', type + '|' + filter + '|' + q, String(q));
       h += '</div>';
     }
+    for (var i = (page - 1) * PER_PAGE; i < l.length && i < page * PER_PAGE; i++) h += eRow(l[i], i + 1);
     return h;
   };
 
@@ -682,6 +774,7 @@
     var ar = hbCat('aroma');
     for (i = 0; feat.length < 2 && i < ar.length; i++) feat.push(ar[i]);
     if (feat.length) {
+      h += '<div class="ribbon"><span>' + esc(T('featured')) + '</span></div>';
       h += '<div class="row2">';
       for (i = 0; i < feat.length && i < 2; i++) {
         it = feat[i];
@@ -693,27 +786,214 @@
     if (upd.length) h += link('upd-bar', 'list', 'updates', '<span class="lico ico-download"></span>' + esc(upd.length === 1 ? T('upd_bar1') : T('upd_bar', upd.length)) + '<span class="arrow">&rsaquo;</span>');
     var own = [];
     for (i = 0; i < data.items.length; i++) if (!data.items[i].hb) own.push(data.items[i]);
-    if (own.length) h += row4(own);
+    if (own.length) {
+      h += '<div class="ribbon"><span>' + esc(T('mine')) + '</span></div>' + row4(own, 4);
+      if (own.length > 4) h += seeAll('own', own.length);
+    }
     var oc = ownCats();
     if (oc.length) {
       h += '<div class="ribbon"><span>' + esc(T('own_cats')) + '</span></div><div class="pgrid">';
       for (i = 0; i < oc.length; i++) h += portrait('own:' + oc[i], ownCatName(oc[i]), listItems('own:' + oc[i]));
       h += '</div>';
     }
-    if (!HB_OK) return h + (hbTried ? '' : '<div class="empty">' + esc(T('loading')) + '</div>');
+    if (!HB_OK) return h + (hbTried ? '' : '<div class="empty">' + esc(T('loading')) + '</div>') + archivedShelf();
     var top = byDownloads(HB), news = sortList(HB, 'new');
-    h += row4(top, 4) + row4(news, 4);
+    h += '<div class="ribbon"><span>' + esc(T('popular')) + '</span></div>' + row4(top, 4);
+    if (top.length > 4) h += seeAll('top', top.length);
+    h += '<div class="ribbon"><span>' + esc(T('chart_new')) + '</span></div>' + row4(news, 4);
+    if (news.length > 4) h += seeAll('new', news.length, 'new');
     // Categories: a ribbon, then vertical banners that open a list.
     h += '<div class="ribbon"><span>' + esc(T('cat_title')) + '</span></div><div class="pgrid">';
-    h += portrait('top', T('popular'), top) + portrait('new', T('newest'), news);
+    h += portrait('top', T('popular'), top) + portrait('new', T('chart_new'), news);
     for (var c = 0; c < HB_CATS.length; c++) {
       var l = hbCat(HB_CATS[c]);
       if (l.length) h += portrait('cat:' + HB_CATS[c], T('cat_' + HB_CATS[c]), l);
     }
-    h += '</div><div class="credit">' + esc(T('hbas_credit')) + '</div>';
+    h += '</div><div class="credit">' + esc(T('hbas_credit')) + '</div>' + archivedShelf();
     return h;
   };
   var hbTried = false;
+
+  function archivedShelf() {
+    return '<div class="ribbon"><span>' + esc(T('archived_videos')) + '</span></div><div class="pgrid archive-home">' +
+      link('portrait', 'archive', '', '<span class="pt-art archive-art"><span class="pt-dots"></span><span class="archive-glyph">&#9654;</span></span><span class="pt-cap">' + esc(T('archive_browse')) + '</span>') +
+      '</div>';
+  }
+
+  function archiveImage(url) {
+    var m = /^https:\/\/kanzashi-wup\.cdn\.nintendo\.net\/i\/([0-9a-f]{64}\.jpg)$/i.exec(url || '');
+    if (!m) return '';
+    // Keep thumbnails same-origin so the legacy Wii U browser needs no external
+    // CDN certificate, Wayback replay, CORS permission, or image proxy route.
+    return '/archive-thumbs/' + m[1].toLowerCase();
+  }
+  function archiveStreamUrl(name) {
+    if (!/^[0-9a-f]{64}\.mp4$/i.test(name || '')) return '';
+    var capture = ARCHIVE_DATA && ARCHIVE_DATA.captures && ARCHIVE_DATA.captures[name.toLowerCase()];
+    if (capture && /^\d{14}$/.test(capture.timestamp || '')) {
+      var streamPath = '/' + capture.timestamp + '/' + name.toLowerCase();
+      // Wii U uses its same-origin local server; the plugin relays byte ranges to the Worker.
+      if (!PC_WEB && ARCHIVE_PROXY) return '/__archive__' + streamPath;
+      var mediaScheme = location.protocol === 'https:' ? 'https:' : 'http:';
+      return mediaScheme + '//eshop-u-archive-stream.mirnuvikiara.workers.dev' + streamPath;
+    }
+    return 'https://kanzashi-movie-wup.cdn.nintendo.net/m/' + name.toLowerCase();
+  }
+  function archiveCount(genre) {
+    var n = 0, vs = ARCHIVE_DATA ? ARCHIVE_DATA.videos : [];
+    for (var i = 0; i < vs.length; i++) if (!genre || vs[i].genres.indexOf(genre) >= 0) n++;
+    return n;
+  }
+  function archiveFilterMatches(video, filter) {
+    var text = (video.name + ' ' + video.title).toLowerCase();
+    if (filter === 'switch') return /\bswitch\b/.test(text);
+    if (filter === 'reviews') return /\breviews?\b/.test(text);
+    return /^nintendo/i.test(video.publisher || '') || /\bnintendo\s+(direct|minute|switch|3ds|wii|presents?)\b/i.test(text);
+  }
+  function archiveFilterCount(filter) {
+    var n = 0, vs = ARCHIVE_DATA ? ARCHIVE_DATA.videos : [];
+    for (var i = 0; i < vs.length; i++) if (archiveFilterMatches(vs[i], filter)) n++;
+    return n;
+  }
+  function archiveFilterTile(filter, label) {
+    var count = archiveFilterCount(filter);
+    var representative = null, videos = ARCHIVE_DATA ? ARCHIVE_DATA.videos : [];
+    for (var i = 0; i < videos.length; i++) if (archiveFilterMatches(videos[i], filter)) { representative = videos[i]; break; }
+    var image = representative ? archiveImage(representative.icon || representative.banner) : '';
+    var art = '<span class="pt-art archive-art"' + (image ? ' style="background-image:url(\'' + esc(image) + '\')"' : '') + '>' +
+      (image ? '' : '<span class="pt-dots"></span>') + '<span class="archive-glyph">&#9654;</span></span>';
+    return link('portrait', 'archive-filter', filter,
+      art +
+      '<span class="pt-cap">' + esc(label) + '<small>' + esc(count) + '</small></span>');
+  }
+  function archiveSearchResults() {
+    var q = String(ARCHIVE_QUERY || '').toLowerCase().replace(/^\s+|\s+$/g, ''), list = [];
+    if (!q) return '';
+    var vs = ARCHIVE_DATA.videos;
+    for (var i = 0; i < vs.length; i++) {
+      var haystack = (vs[i].name + ' ' + vs[i].title + ' ' + vs[i].publisher + ' ' + vs[i].genres.join(' ')).toLowerCase();
+      if (haystack.indexOf(q) >= 0) list.push(vs[i]);
+    }
+    if (!list.length) return '<div class="empty">' + esc(T('no_results')) + '</div>';
+    var pageSize = 12, pages = Math.ceil(list.length / pageSize);
+    ARCHIVE_SEARCH_PAGE = Math.max(1, Math.min(ARCHIVE_SEARCH_PAGE, pages));
+    var h = '<div class="archive-total">' + esc(T('items_n', list.length)) + '</div>';
+    if (pages > 1) {
+      h += '<div class="archive-pager">';
+      if (ARCHIVE_SEARCH_PAGE > 1) h += link('pg', 'archive-search-page', String(ARCHIVE_SEARCH_PAGE - 1), '‹');
+      h += '<span>' + esc(ARCHIVE_SEARCH_PAGE + ' / ' + pages) + '</span>';
+      if (ARCHIVE_SEARCH_PAGE < pages) h += link('pg', 'archive-search-page', String(ARCHIVE_SEARCH_PAGE + 1), '›');
+      h += '</div>';
+    }
+    for (i = (ARCHIVE_SEARCH_PAGE - 1) * pageSize; i < list.length && i < ARCHIVE_SEARCH_PAGE * pageSize; i++) h += archiveVideoRow(list[i]);
+    return h;
+  }
+  function updateArchiveSearch() {
+    var results = $('archive-search-results'), browse = $('archive-browse');
+    if (results) results.innerHTML = archiveSearchResults();
+    if (browse) browse.style.display = ARCHIVE_QUERY.replace(/^\s+|\s+$/g, '') ? 'none' : '';
+  }
+  function archiveGenreTile(genre) {
+    var first = null, vs = ARCHIVE_DATA.videos;
+    for (var i = 0; i < vs.length; i++) if (vs[i].genres.indexOf(genre) >= 0) { first = vs[i]; break; }
+    var image = first ? archiveImage(first.banner || first.icon) : '';
+    var art = image ? '<span class="pt-art archive-art" style="background-image:url(\'' + esc(image) + '\')"></span>' :
+      '<span class="pt-art archive-art"><span class="pt-dots"></span><span class="archive-glyph">&#9654;</span></span>';
+    return link('portrait', 'archive-category', genre,
+      art + '<span class="pt-cap">' + esc(genre) + '<small>' + esc(archiveCount(genre)) + '</small></span>');
+  }
+  function archiveVideoRow(video) {
+    var image = archiveImage(video.icon || video.banner);
+    return link('archive-row', 'archive-video', video.id,
+      '<span class="archive-thumb">' + (image ? '<img src="' + esc(image) + '" alt="">' : '') + '<span class="archive-thumb-play">&#9654;</span></span>' +
+      '<span class="archive-row-copy"><b>' + esc(video.name) + '</b><small>' + esc(video.title || video.genres.join(' · ')) + (video.duration ? ' · ' + esc(formatDuration(video.duration)) : '') + '</small></span><span class="archive-chevron">›</span>');
+  }
+  function formatDuration(seconds) {
+    seconds = parseInt(seconds, 10) || 0;
+    return Math.floor(seconds / 60) + ':' + ('0' + (seconds % 60)).slice(-2);
+  }
+  function archiveFind(id) {
+    if (!ARCHIVE_DATA) return null;
+    for (var i = 0; i < ARCHIVE_DATA.videos.length; i++) if (ARCHIVE_DATA.videos[i].id === id) return ARCHIVE_DATA.videos[i];
+    return null;
+  }
+  views.archive = function () {
+    var h = crumb(T('archived_videos')) + '<div class="archive-search-wrap"><input class="field f" id="archive-search" data-act="input" placeholder="' + esc(T('archive_search')) + '" value="' + esc(ARCHIVE_QUERY) + '" autocomplete="off"></div>' +
+      '<div id="archive-search-results">' + archiveSearchResults() + '</div><div id="archive-browse"' + (ARCHIVE_QUERY.replace(/^\s+|\s+$/g, '') ? ' style="display:none"' : '') + '>' +
+      '<div class="section-title">' + esc(T('archive_specials')) + '</div><div class="pgrid archive-genres archive-specials">' +
+      archiveFilterTile('nintendo', T('archive_nintendo')) + archiveFilterTile('switch', T('archive_switch')) + archiveFilterTile('reviews', T('archive_reviews')) +
+      '</div><div class="section-title">' + esc(T('archive_genres')) + '</div><div class="pgrid archive-genres">';
+    for (var i = 0; i < ARCHIVE_DATA.genres.length; i++) h += archiveGenreTile(ARCHIVE_DATA.genres[i]);
+    h += '</div><div class="archive-total">' + esc(T('archive_video_count', ARCHIVE_DATA.videos.length)) + '</div></div>';
+    return h;
+  };
+  views['archive-filter'] = function (arg) {
+    var parts = String(arg || '').split('|'), filter = parts[0], page = Math.max(1, parseInt(parts[1], 10) || 1), list = [];
+    for (var i = 0; i < ARCHIVE_DATA.videos.length; i++) if (archiveFilterMatches(ARCHIVE_DATA.videos[i], filter)) list.push(ARCHIVE_DATA.videos[i]);
+    var pageSize = 12, pages = Math.max(1, Math.ceil(list.length / pageSize));
+    if (page > pages) page = pages;
+    var label = filter === 'switch' ? T('archive_switch') : filter === 'reviews' ? T('archive_reviews') : T('archive_nintendo');
+    var h = crumb(T('archived_videos')) + '<div class="section-title">' + esc(label) + '</div><div class="archive-total">' + esc(T('items_n', list.length)) + '</div>';
+    if (pages > 1) {
+      h += '<div class="archive-pager">';
+      if (page > 1) h += link('pg', 'archive-filter', filter + '|' + (page - 1), '‹');
+      h += '<span>' + esc(page + ' / ' + pages) + '</span>';
+      if (page < pages) h += link('pg', 'archive-filter', filter + '|' + (page + 1), '›');
+      h += '</div>';
+    }
+    for (i = (page - 1) * pageSize; i < list.length && i < page * pageSize; i++) h += archiveVideoRow(list[i]);
+    return h;
+  };
+  views['archive-category'] = function (arg) {
+    var parts = String(arg || '').split('|'), genre = parts[0], page = Math.max(1, parseInt(parts[1], 10) || 1);
+    var matching = [], pageSize = 12;
+    for (var i = 0; i < ARCHIVE_DATA.videos.length; i++) if (ARCHIVE_DATA.videos[i].genres.indexOf(genre) >= 0) matching.push(ARCHIVE_DATA.videos[i]);
+    var pages = Math.max(1, Math.ceil(matching.length / pageSize));
+    if (page > pages) page = pages;
+    var h = crumb(T('archived_videos')) + '<div class="section-title">' + esc(genre || T('archive_other')) + '</div>';
+    if (pages > 1) {
+      h += '<div class="archive-pager">';
+      if (page > 1) h += link('pg', 'archive-category', genre + '|' + (page - 1), '‹');
+      h += '<span>' + esc(page + ' / ' + pages) + '</span>';
+      if (page < pages) h += link('pg', 'archive-category', genre + '|' + (page + 1), '›');
+      h += '</div>';
+    }
+    if (!matching.length) return h + '<div class="empty">' + esc(T('no_results')) + '</div>';
+    for (i = (page - 1) * pageSize; i < matching.length && i < page * pageSize; i++) h += archiveVideoRow(matching[i]);
+    return h;
+  };
+  views['archive-video'] = function (id) {
+    var video = archiveFind(id);
+    if (!video) return crumb(T('archived_videos')) + '<div class="empty">' + esc(T('not_exist')) + '</div>';
+    if (!ARCHIVE_PROXY_PROBED) return crumb(T('archived_videos')) + '<div class="empty">' + esc(T('loading')) + '</div>';
+    var quality = ARCHIVE_QUALITY[id] || 'hq', hash = video.streams[quality] || video.streams.hq || video.streams.lq;
+    var streamUrl = archiveStreamUrl(hash);
+    var poster = archiveImage(video.banner || video.icon);
+    var h = crumb(T('archived_videos')) + '<div class="archive-detail"><h1>' + esc(video.name) + '</h1>' +
+      link('btn-blue archive-play', 'archive-play', id, '<span class="archive-play-content"><span class="archive-play-icon">&#9654;</span><span class="archive-play-label">' + esc(T('archive_play')) + '</span></span>', ' id="archive-play-button"') +
+      '<div id="archive-player-status" class="archive-player-status" aria-live="polite"></div>' +
+      '<div class="archive-video-box"><video id="archive-player" controls preload="none" playsinline' + (poster ? ' poster="' + esc(poster) + '"' : '') + '><source src="' + esc(streamUrl) + '" type="video/mp4"></video></div>' +
+      '<div class="archive-quality">' + esc(T('archive_quality')) + ': ' +
+      link('btn-white' + (quality === 'hq' ? ' on' : ''), 'archive-quality', id + '|hq', esc(T('archive_hq'))) +
+      link('btn-white' + (quality === 'lq' ? ' on' : ''), 'archive-quality', id + '|lq', esc(T('archive_lq'))) + '</div>' +
+      '<p>' + esc(video.title) + (video.duration ? ' · ' + esc(formatDuration(video.duration)) : '') + '</p><p>' + esc(video.genres.join(' · ')) + '</p></div>';
+    return h;
+  };
+  function loadArchiveData() {
+    if (ARCHIVE_LOADING || ARCHIVE_DATA) return;
+    ARCHIVE_LOADING = true;
+    var x = new XMLHttpRequest();
+    x.onreadystatechange = function () {
+      if (x.readyState !== 4) return;
+      ARCHIVE_LOADING = false;
+      try { if (x.status === 200) ARCHIVE_DATA = JSON.parse(x.responseText); else ARCHIVE_ERROR = true; }
+      catch (e) { ARCHIVE_ERROR = true; }
+      var v = parseHash().view;
+      if (v === 'archive' || v === 'archive-category' || v === 'archive-filter' || v === 'archive-video') route();
+    };
+    try { x.open('GET', '/archived-videos.json', true); x.send(null); }
+    catch (e) { ARCHIVE_LOADING = false; ARCHIVE_ERROR = true; }
+  }
 
   function tileHtml(it) {
     return link('tile' + iconShapeClass(it), 'title', it.id, '<span class="art" style="display:block">' + art(it, 'tile') +
@@ -748,7 +1028,7 @@
     else main = link('btn-blue', 'download', it.id, esc(T('goto_buy')));
     var desc = loc(it, 'description') || '';
     var long = desc.length > 260 || (desc.match(/\n/g) || []).length > 3;
-    return '<div class="hero">' + art(it, 'banner') + '</div>' +
+    return qrBanner + '<div class="hero">' + art(it, 'banner') + '</div>' +
       '<div class="tp2">' +
         '<div class="tp2-side">' + main +
           link('btn-white' + (wish[it.id] ? ' on' : ''), 'wish', it.id, wishInner(!!wish[it.id])) +
@@ -859,14 +1139,14 @@
   function crumb(t) { return '<div class="crumb">' + esc(t) + '</div>'; }
   function sec(t) { return '<div class="sec">' + esc(t) + '</div>'; }
   function bigBtn(act, arg, label, extra) { return '<div class="bb-wrap">' + link('bigbtn raised', act, arg, label, extra) + '</div>'; }
-  function userName() { return (PLUG && PLUG.user) ? PLUG.user : T('mymenu'); }
+  function userName() { return (PLUG && PLUG.user) ? PLUG.user : (PC_WEB ? 'Guest' : T('mymenu')); }
   // CSS arrow (the console's font has no arrow glyphs)
   var ARROW = '<span class="arr"></span>';
 
   views.mymenu = function () {
     var h = crumb(T('mymenu')) +
       '<div class="mm2-head">' +
-        '<img class="mm2-mii" src="' + esc(MII) + '" onerror="this.onerror=null;this.src=\'img/mii.svg\'" alt="">' +
+        miiImg('mm2-mii', MII) +
         '<div class="mm2-name">' + esc(userName()) + '</div>' +
         '<div class="mm2-bal">' + esc(T('balance')) + ' <b>' + esc(data.balance || '$0.00') + '</b></div>' +
         link('bigbtn raised mm2-funds', 'funds', null, esc(T('add_funds'))) +
@@ -1262,12 +1542,12 @@
     if (!it || !it.download) return '<div class="empty">' + esc(T(hbTried ? 'not_exist' : 'loading')) + '</div>';
     var d = it.download, inst = INST[it.id];
     return crumb(T('final')) +
-      '<div class="rv-top">' + link('btn-blue rv-next', 'dlgo', it.id, esc(inst || ACQ[it.id] || !priceCents(it) ? T(inst ? (isUpdate(it) ? 'update_btn' : 'redownload_s') : 'free_dl') : T('buy_btn') + ' (' + money(priceCents(it)) + ')'), ' id="dl-go"') + '</div>' +
+      '<div class="rv-top">' + link('btn-blue rv-next', PC_WEB ? 'pcdownload' : 'dlgo', it.id, esc(PC_WEB ? (!ACQ[it.id] && priceCents(it) ? T('buy_btn') + ' (' + money(priceCents(it)) + ')' : T('free_dl')) : (inst || ACQ[it.id] || !priceCents(it) ? T(inst ? (isUpdate(it) ? 'update_btn' : 'redownload_s') : 'free_dl') : T('buy_btn') + ' (' + money(priceCents(it)) + ')')), ' id="dl-go"') + '</div>' +
       '<div class="fc-box">' +
         '<div class="fc-head"><div class="fc-icon">' + art(it, 'icon') + '</div><div class="fc-name">' + esc(it.name) + '</div></div>' +
         '<div class="fc-row"><div class="fc-cell">' + esc(T('free_dl')) + '</div><div class="fc-cell fc-size">' + esc(T('size')) + '<b>' + esc(it.size || (d.size ? mb(d.size) : '-')) + '</b></div></div>' +
       '</div>' +
-      '<div class="dl-state" id="dl-state">' + (PLUG ? (inst ? esc(T('already')) + '<br>' + esc(T(instHow(inst))) : '') : esc(T('no_plugin'))) + '</div>' +
+      '<div class="dl-state" id="dl-state">' + (PC_WEB ? esc(T('pc_download_note')) : (PLUG ? (inst ? esc(T('already')) + '<br>' + esc(T(instHow(inst))) : '') : esc(T('no_plugin')))) + '</div>' +
       (inst ? '<div style="width:360px">' + link('btn-white small', 'dlremove', it.id, esc(T('remove_sd'))) + '</div>' : '');
   };
 
@@ -1284,6 +1564,67 @@
     return true;
   }
   function busy() { return !!CUR; }
+
+  function pcDownload(id) {
+    var it = byId[id], d = it && it.download;
+    if (!PC_WEB || !d) return;
+    if (!ACQ[id]) {
+      if (priceCents(it) > 0) { buy(id); return; }
+      acquire(id);
+    }
+    var url = '', file = '';
+    if (d.pkg) {
+      url = 'https://wiiu.cdn.fortheusers.org/zips/' + encodeURIComponent(d.pkg) + '.zip';
+      file = d.binary ? d.binary.substring(d.binary.lastIndexOf('/') + 1) : d.pkg + '.zip';
+      function saveBlob(blob, name) {
+        var objectUrl = URL.createObjectURL(blob), a = document.createElement('a');
+        a.href = objectUrl; a.setAttribute('download', name || file); a.style.display = 'none';
+        document.body.appendChild(a);
+        try { a.click(); } catch (e) { window.location.href = objectUrl; }
+        setTimeout(function () { if (a.parentNode) a.parentNode.removeChild(a); URL.revokeObjectURL(objectUrl); }, 60000);
+      }
+      function extractPackage() {
+        if (window.fflate && window.fflate.unzipSync) { fetchPackage(); return; }
+        var s = document.createElement('script');
+        s.src = '/ninja/js/fflate.min.js?v=1';
+        s.onload = fetchPackage;
+        s.onerror = function () { window.location.href = url; };
+        document.head.appendChild(s);
+      }
+      function fetchPackage() {
+        var x = new XMLHttpRequest();
+        x.open('GET', url, true); x.responseType = 'arraybuffer';
+        x.onload = function () {
+          if (x.status !== 200 || !x.response || !window.fflate) { window.location.href = url; return; }
+          try {
+            var files = window.fflate.unzipSync(new Uint8Array(x.response)), target = '', wanted = (d.binary || '').split('/').pop().toLowerCase(), k;
+            for (k in files) if (files.hasOwnProperty(k) && k.split('/').pop().toLowerCase() === wanted && wanted) { target = k; break; }
+            if (!target) for (k in files) if (files.hasOwnProperty(k) && /\.(wps|wuhb|rpx|elf)$/i.test(k) && k.indexOf('__MACOSX') < 0) { target = k; break; }
+            if (target) saveBlob(new Blob([files[target]], { type: 'application/octet-stream' }), target.split('/').pop());
+            else saveBlob(new Blob([x.response], { type: 'application/zip' }), d.pkg + '.zip');
+          } catch (e) { window.location.href = url; }
+        };
+        x.onerror = function () { window.location.href = url; };
+        x.send(null);
+      }
+      report('pc-download:' + id);
+      extractPackage();
+      return;
+    } else {
+      url = d.url || ((d.base || '/files/') + (d.file || ''));
+      file = d.file || url.substring(url.lastIndexOf('/') + 1).split('?')[0] || it.name;
+      if (!/^https?:\/\//i.test(url)) url = location.protocol + '//' + location.host + (url.charAt(0) === '/' ? '' : '/') + url;
+    }
+    if (!/^https?:\/\/[A-Za-z0-9._:-]+\//i.test(url)) { dialog(esc(T('start_fail'))); return; }
+    report('pc-download:' + id);
+    var a = document.createElement('a');
+    a.href = url;
+    a.setAttribute('download', file);
+    a.style.display = 'none';
+    document.body.appendChild(a);
+    try { a.click(); } catch (e) { window.location.href = url; }
+    setTimeout(function () { if (a.parentNode) a.parentNode.removeChild(a); }, 1000);
+  }
 
   // Ask the plugin to start one download.
   function begin(it, done) {
@@ -1951,20 +2292,41 @@
   }
   function render(view, arg) {
     if (GMAINTENANCE && !BANNED && !isMaintenanceOwner()) {
-      document.body.className = 'maintenance-page';
+      document.body.className = (PC_WEB ? 'pc-web ' : '') + 'maintenance-page';
       $('side').style.display = 'none';
       $('topbar').style.display = 'none';
       $('main').innerHTML = maintenancePage();
       return;
     }
+    if ((view === 'archive' || view === 'archive-category' || view === 'archive-filter' || view === 'archive-video') && !ARCHIVE_DATA) {
+      $('side').style.display = '';
+      $('topbar').style.display = '';
+      document.body.className = (PC_WEB ? 'pc-web ' : '') + 'no-top v-archive';
+      applyDarkMode();
+      sideCur(view, arg);
+      $('main').innerHTML = crumb(T('archived_videos')) + '<div class="empty">' + esc(T(ARCHIVE_ERROR ? 'archive_unavailable' : 'loading')) + '</div>';
+      $('side-back').className = 'side-item side-bottom light f';
+      $('back-ico').className = 'side-ico ico-back';
+      $('back-label').innerHTML = esc(T('back'));
+      if (!ARCHIVE_ERROR) loadArchiveData();
+      bindInputs();
+      return;
+    }
     $('side').style.display = '';
     $('topbar').style.display = '';
     if (!views[view]) view = 'home';
-    document.body.className = view === 'home' ? '' : (view === 'shot' ? 'no-top viewing' : 'no-top v-' + view);
+    document.body.className = (PC_WEB ? 'pc-web ' : '') + (view === 'home' ? '' : (view === 'shot' ? 'no-top viewing' : 'no-top v-' + view));
     applyDarkMode();
     sideCur(view, arg);
     newsBadge();
     $('main').innerHTML = views[view](arg);
+    if (view === 'archive-video') {
+      var archivePlayer = $('archive-player'), archiveStatus = $('archive-player-status');
+      if (archivePlayer) {
+        archivePlayer.onerror = function () { if (archiveStatus) archiveStatus.innerHTML = esc(T('archive_play_failed')); };
+        archivePlayer.oncanplay = function () { if (archiveStatus) archiveStatus.innerHTML = ''; };
+      }
+    }
     var home = view === 'home';
     $('side-back').className = 'side-item side-bottom' + (home ? '' : ' light') + ' f';
     $('back-ico').className = 'side-ico ' + (home ? 'ico-close' : 'ico-back');
@@ -1978,7 +2340,7 @@
     shotKeepHidden = false;
     if (view === 'title' || view === 'shot') probeShots(view, arg);
     bindInputs();
-    var first = firstContentFocusable() || $('side-home');
+    var first = (view === 'archive-video' && $('archive-play-button')) || firstContentFocusable() || $('side-home');
     try { first.focus(); } catch (e) {}
   }
 
@@ -1992,8 +2354,13 @@
   }
 
   function isMaintenanceOwner() {
-    // PLUG.user is supplied by the Wii U plugin's /ping endpoint, not the page URL.
-    return !!(PLUG && typeof PLUG.user === 'string' && PLUG.user.toLowerCase() === 'eithancrea');
+    // The Wii U owner is identified by /ping. The same owner may preview locally
+    // through the dedicated portal while maintenance is enabled.
+    if (PLUG && typeof PLUG.user === 'string' && PLUG.user.toLowerCase() === 'eithancrea') return true;
+    try {
+      return /(?:^|[?&])preview=1(?:&|$)/.test(window.location.search || '') &&
+        window.top !== window && /^(?:\/|\/index\.html|\/preview\.html)$/.test(window.top.location.pathname || '');
+    } catch (e) { return false; }
   }
 
   function visible(el) { return el.offsetWidth > 0 && el.offsetHeight > 0; }
@@ -2019,7 +2386,7 @@
     { code: 'USD', name: 'US Dollar', prefix: '$', decimals: 2 },
     { code: 'MXN', name: 'Mexican Peso', prefix: 'MX$ ', decimals: 2 },
     { code: 'COP', name: 'Colombian Peso', prefix: 'COP $ ', decimals: 2 },
-    { code: 'EUR', name: 'Euro', prefix: '€', decimals: 2 },
+    { code: 'EUR', name: 'Euro', prefix: '', suffix: ' €', decimals: 2 },
     { code: 'GBP', name: 'British Pound', prefix: '£', decimals: 2 },
     { code: 'CAD', name: 'Canadian Dollar', prefix: 'CA$ ', decimals: 2 },
     { code: 'BRL', name: 'Brazilian Real', prefix: 'R$ ', decimals: 2 },
@@ -2055,6 +2422,45 @@
     { code: 'HUF', name: 'Hungarian Forint', prefix: '', suffix: ' Ft', decimals: 0 },
     { code: 'MYR', name: 'Malaysian Ringgit', prefix: 'RM ', decimals: 2 }
   ];
+  // Regional separators and compact-number forms follow Unicode CLDR conventions.
+  // Keep this table local because the Wii U browser cannot rely on Intl.NumberFormat.
+  var NUMBER_FORMATS = {
+    en: { group: ',', decimal: '.', primary: 3, secondary: 3, units: [[1e3,1e3,'K'],[1e6,1e6,'M'],[1e9,1e9,'B'],[1e12,1e12,'T']] },
+    enGB: { group: ',', decimal: '.', primary: 3, secondary: 3, units: [[1e3,1e3,'k'],[1e6,1e6,'m'],[1e9,1e9,'bn'],[1e12,1e12,'tn']] },
+    esMX: { group: ',', decimal: '.', primary: 3, secondary: 3, units: [[1e3,1e3,'\u00a0k'],[1e6,1e6,'\u00a0M'],[1e9,1e6,'\u00a0M'],[1e10,1e9,'\u00a0mil\u00a0M'],[1e12,1e12,'\u00a0B']] },
+    esLat: { group: '.', decimal: ',', primary: 3, secondary: 3, units: [[1e3,1e3,'\u00a0K'],[1e6,1e6,'\u00a0M'],[1e9,1e6,'\u00a0M'],[1e10,1e9,'\u00a0mil\u00a0M'],[1e12,1e12,'\u00a0B']] },
+    esPE: { group: ',', decimal: '.', primary: 3, secondary: 3, units: [[1e3,1e3,'\u00a0K'],[1e6,1e6,'\u00a0M'],[1e9,1e6,'\u00a0M'],[1e10,1e9,'\u00a0mil\u00a0M'],[1e12,1e12,'\u00a0B']] },
+    esCR: { group: '\u00a0', decimal: ',', primary: 3, secondary: 3, units: [[1e3,1e3,'\u00a0K'],[1e6,1e6,'\u00a0M'],[1e9,1e6,'\u00a0M'],[1e10,1e9,'\u00a0mil\u00a0M'],[1e12,1e12,'\u00a0B']] },
+    de: { group: '.', decimal: ',', primary: 3, secondary: 3, units: [[1e6,1e6,'\u00a0Mio.'],[1e9,1e9,'\u00a0Mrd.'],[1e12,1e12,'\u00a0Bio.']] },
+    deCH: { group: "'", decimal: '.', primary: 3, secondary: 3, units: [[1e6,1e6,'\u00a0Mio.'],[1e9,1e9,'\u00a0Mrd.'],[1e12,1e12,'\u00a0Bio.']] },
+    ptBR: { group: '.', decimal: ',', primary: 3, secondary: 3, units: [[1e3,1e3,'\u00a0mil'],[1e6,1e6,'\u00a0mi'],[1e9,1e9,'\u00a0bi'],[1e12,1e12,'\u00a0tri']] },
+    ja: { group: ',', decimal: '.', primary: 3, secondary: 3, units: [[1e4,1e4,'万'],[1e8,1e8,'億'],[1e12,1e12,'兆']] },
+    zh: { group: ',', decimal: '.', primary: 3, secondary: 3, units: [[1e4,1e4,'万'],[1e8,1e8,'亿'],[1e12,1e12,'万亿']] },
+    zhHant: { group: ',', decimal: '.', primary: 3, secondary: 3, units: [[1e4,1e4,'萬'],[1e8,1e8,'億'],[1e12,1e12,'兆']] },
+    ko: { group: ',', decimal: '.', primary: 3, secondary: 3, units: [[1e3,1e3,'천'],[1e4,1e4,'만'],[1e8,1e8,'억'],[1e12,1e12,'조']] },
+    hi: { group: ',', decimal: '.', primary: 3, secondary: 2, units: [[1e3,1e3,'\u00a0हज़ार'],[1e5,1e5,'\u00a0लाख'],[1e7,1e7,'\u00a0करोड़'],[1e9,1e9,'\u00a0अरब'],[1e11,1e11,'\u00a0खरब']] },
+    ru: { group: '\u00a0', decimal: ',', primary: 3, secondary: 3, units: [[1e3,1e3,'\u00a0тыс.'],[1e6,1e6,'\u00a0млн'],[1e9,1e9,'\u00a0млрд'],[1e12,1e12,'\u00a0трлн']] },
+    sv: { group: '\u00a0', decimal: ',', primary: 3, secondary: 3, units: [[1e3,1e3,'\u00a0tn'],[1e6,1e6,'\u00a0mn'],[1e9,1e9,'\u00a0md'],[1e12,1e12,'\u00a0bn']] },
+    nb: { group: '\u00a0', decimal: ',', primary: 3, secondary: 3, units: [[1e3,1e3,'k'],[1e6,1e6,'\u00a0mill.'],[1e9,1e9,'\u00a0mrd.'],[1e12,1e12,'\u00a0bill.']] },
+    da: { group: '.', decimal: ',', primary: 3, secondary: 3, units: [[1e3,1e3,'\u00a0t'],[1e6,1e6,'\u00a0mio.'],[1e9,1e9,'\u00a0mia.'],[1e12,1e12,'\u00a0bio.']] },
+    pl: { group: '\u00a0', decimal: ',', primary: 3, secondary: 3, units: [[1e3,1e3,'\u00a0tys.'],[1e6,1e6,'\u00a0mln'],[1e9,1e9,'\u00a0mld'],[1e12,1e12,'\u00a0bln']] },
+    tr: { group: '.', decimal: ',', primary: 3, secondary: 3, units: [[1e3,1e3,'\u00a0B'],[1e6,1e6,'\u00a0Mn'],[1e9,1e9,'\u00a0Mr'],[1e12,1e12,'\u00a0Tn']] },
+    id: { group: '.', decimal: ',', primary: 3, secondary: 3, units: [[1e3,1e3,'\u00a0rb'],[1e6,1e6,'\u00a0jt'],[1e9,1e9,'\u00a0M'],[1e12,1e12,'\u00a0T']] },
+    vi: { group: '.', decimal: ',', primary: 3, secondary: 3, units: [[1e3,1e3,'\u00a0N'],[1e6,1e6,'\u00a0Tr'],[1e9,1e9,'\u00a0T'],[1e12,1e12,'\u00a0NT']] },
+    ar: { group: ',', decimal: '.', primary: 3, secondary: 3, units: [[1e3,1e3,'\u00a0ألف'],[1e6,1e6,'\u00a0مليون'],[1e9,1e9,'\u00a0مليار'],[1e12,1e12,'\u00a0ترليون']] },
+    he: { group: ',', decimal: '.', primary: 3, secondary: 3, units: [[1e3,1e3,'K'],[1e6,1e6,'M'],[1e9,1e9,'B'],[1e12,1e12,'T']] },
+    cs: { group: '\u00a0', decimal: ',', primary: 3, secondary: 3, units: [[1e3,1e3,'\u00a0tis.'],[1e6,1e6,'\u00a0mil.'],[1e9,1e9,'\u00a0mld.'],[1e12,1e12,'\u00a0bil.']] },
+    hu: { group: '\u00a0', decimal: ',', primary: 3, secondary: 3, units: [[1e3,1e3,'\u00a0E'],[1e6,1e6,'\u00a0M'],[1e9,1e9,'\u00a0Mrd'],[1e12,1e12,'\u00a0B']] },
+    ms: { group: ',', decimal: '.', primary: 3, secondary: 3, units: [[1e3,1e3,'K'],[1e6,1e6,'J'],[1e9,1e9,'B'],[1e12,1e12,'T']] },
+    enZA: { group: '\u00a0', decimal: ',', primary: 3, secondary: 3, units: [[1e3,1e3,'K'],[1e6,1e6,'M'],[1e9,1e9,'B'],[1e12,1e12,'T']] }
+  };
+  var CURRENCY_NUMBER_FORMAT = {
+    USD:'en', MXN:'esMX', COP:'esLat', EUR:'de', GBP:'enGB', CAD:'en', BRL:'ptBR', JPY:'ja',
+    CNY:'zh', KRW:'ko', INR:'hi', AUD:'en', CHF:'deCH', RUB:'ru', CLP:'esLat', ARS:'esLat',
+    PEN:'esPE', CRC:'esCR', SEK:'sv', NOK:'nb', DKK:'da', PLN:'pl', TRY:'tr', NZD:'en',
+    HKD:'en', SGD:'en', TWD:'zhHant', IDR:'id', PHP:'en', THB:'en', VND:'vi', ZAR:'enZA',
+    AED:'ar', SAR:'ar', ILS:'he', CZK:'cs', HUF:'hu', MYR:'ms'
+  };
   var CURRENCY = load('currency', 'USD');
   if (!CURRENCIES.some(function (c) { return c.code === CURRENCY; })) CURRENCY = 'USD';
   // Rates arrive with global.json from the store server. The Wii U never contacts a rate API.
@@ -2070,17 +2476,27 @@
     var n = FX_CACHE && FX_CACHE.rates ? Number(FX_CACHE.rates[code]) : 0;
     return n > 0 && isFinite(n) ? n : 0;
   }
+  function groupInteger(digits, fmt) {
+    var parts = [], size = fmt.primary || 3, next = fmt.secondary || size;
+    while (digits.length > size) {
+      parts.unshift(digits.substr(digits.length - size));
+      digits = digits.substr(0, digits.length - size);
+      size = next;
+    }
+    parts.unshift(digits);
+    return parts.join(fmt.group);
+  }
   function formatCurrency(cents, code) {
     var opt = currencyOption(code || CURRENCY), rate = currencyRate(opt.code);
+    var fmt = NUMBER_FORMATS[CURRENCY_NUMBER_FORMAT[opt.code]] || NUMBER_FORMATS.en;
     if (!rate) return null;
     cents = Number(cents);
     if (!isFinite(cents)) return null;
-    var value = Math.abs(cents / 100 * rate), digits = opt.decimals, unit = '', scale = 1;
+    var value = Math.abs(cents / 100 * rate), digits = opt.decimals, unit = '', scale = 1, units = fmt.units || [];
     if (!isFinite(value) || value >= 1e21) return null;
-    if (value >= 1e12) { unit = 'T'; scale = 1e12; }
-    else if (value >= 1e9) { unit = 'B'; scale = 1e9; }
-    else if (value >= 1e6) { unit = 'M'; scale = 1e6; }
-    else if (value >= 1e3) { unit = 'K'; scale = 1e3; }
+    for (var ui = 0; ui < units.length; ui++) if (value >= units[ui][0]) {
+      scale = units[ui][1]; unit = units[ui][2];
+    }
     if (unit) {
       value /= scale;
       digits = value >= 100 ? 0 : (value >= 10 ? 1 : 2);
@@ -2091,8 +2507,8 @@
         fixed[1] = fixed[1].replace(/0+$/, '');
         if (!fixed[1]) fixed.pop();
       }
-    } else fixed[0] = fixed[0].replace(/\B(?=(\d{3})+(?!\d))/g, ',');
-    var number = fixed[0] + (fixed[1] ? '.' + fixed[1] : '') + unit;
+    } else fixed[0] = groupInteger(fixed[0], fmt);
+    var number = fixed[0] + (fixed[1] ? fmt.decimal + fixed[1] : '') + unit;
     var prefix = opt.prefix || '';
     if (unit) prefix = prefix.replace(/\s+$/, '');
     return (cents < 0 ? '-' : '') + prefix + number + (opt.suffix || '');
@@ -2131,7 +2547,7 @@
     sound('ok');
     dialog(T('acq_done', '<b>' + esc(byId[id].name) + '</b>'), [
       { label: T('dl_later'), fn: function () { back(); } },
-      { label: T('dl_now'), primary: true, fn: function () { startDownload(id); } }]);
+      { label: T('dl_now'), primary: true, fn: function () { if (PC_WEB) pcDownload(id); else startDownload(id); } }]);
   }
   function buy(id) {
     var it = byId[id], p = priceCents(it);
@@ -2167,6 +2583,17 @@
   }
 
   views.funds = function () {
+    if (PC_WEB) {
+      var guest = crumb(T('add_funds')) + '<div class="fund-head"><span class="fund-lbl">' + esc(T('bal_now')) + '</span> <b>' + esc(money(WALLET.bal)) + '</b></div>' +
+        '<div class="fund-h2">' + esc(T('pc_guest_title')) + '</div><div class="amt-list">';
+      var guestAmounts = [1000, 2000, 5000, 10000];
+      for (var gi = 0; gi < guestAmounts.length; gi++) {
+        var ga = guestAmounts[gi], full = WALLET.bal + ga > MAX_BAL;
+        guest += link('amt-btn raised' + (full ? ' off' : ''), full ? 'none' : 'guestfund', String(ga),
+          '<span class="amt-v">' + esc(money(ga)) + '</span><span class="amt-after">' + esc(full ? T('funds_max', money(MAX_BAL)) : T('bal_after') + ' ' + money(WALLET.bal + ga)) + '</span>');
+      }
+      return guest + '</div>' + simNote();
+    }
     var h = crumb(T('add_funds')) +
       '<div class="fund-head"><span class="fund-lbl">' + esc(T('bal_now')) + '</span> <b>' + esc(money(WALLET.bal)) + '</b></div>' +
       '<div class="fund-h2">' + esc(T('funds_need')) + '</div>' +
@@ -2385,7 +2812,7 @@
   // Other people's Mii pictures: from the global reviews server, or a store's own server (copied from its consoles).
   function miiSrc(r, global) {
     if (r.mine && MII) return MII;
-    if (!r.pid) return 'img/mii.svg';
+    if (!r.pid) return '';
     return global ? (LOCAL && LOCAL !== '/__plugin__' ? LOCAL : '') + '/__rev__/mii/' + r.pid + '.png' : '/mii/' + r.pid + '.png'; // global: uploaded by each console
   }
   function pct(a, b) { return a + b ? Math.round(a * 100 / (a + b)) : 50; }
@@ -2422,7 +2849,7 @@
       if (v.who) tags.push(T(v.who === 'everyone' ? 'rv_everyone' : 'rv_gamers'));
       if (v.style) tags.push(T(v.style === 'casual' ? 'rv_casual' : 'rv_intense'));
       h += '<div class="ur-item' + (v.mine ? ' mine' : '') + '">' +
-        '<img class="ur-mii" src="' + esc(miiSrc(v, revGlobal(id))) + '" onerror="this.onerror=null;this.src=\'img/mii.svg\'" alt="">' +
+        miiImg('ur-mii', miiSrc(v, revGlobal(id))) +
         '<div class="ur-body"><div class="ur-top"><span class="ur-name">' + esc(v.name) + '</span>' + starsHtml('s', v.stars) +
         '<span class="ur-date">' + esc(fmtDay(v.time * 1000)) + '</span></div>' +
         (v.text ? '<div class="ur-text">' + nl2br(v.text) + '</div>' : '') +
@@ -2468,7 +2895,7 @@
     var name = (r && r.me && r.me.name) || userName();
     var h = crumb(T('rv_write_t')) +
       '<div class="rvf-head"><span class="rvf-icon">' + art(it, 'icon') + '</span><span class="rvf-name">' + esc(it.name) + '</span></div>' +
-      '<div class="rvf-me"><img class="ur-mii" src="' + esc(MII) + '" onerror="this.onerror=null;this.src=\'img/mii.svg\'" alt=""><span class="ur-name">' + esc(name) + '</span></div>' +
+      '<div class="rvf-me">' + miiImg('ur-mii', MII) + '<span class="ur-name">' + esc(name) + '</span></div>' +
       '<div class="rvf-q">' + esc(T('rv_stars_q')) + '</div><div class="rvf-stars" id="rvf-stars">';
     for (i = 1; i <= 5; i++) h += link('rvstar' + (i <= RVF.stars ? ' on' : ''), 'rvstar', String(i), '<span class="rvstar-i" style="background-position:-' + ((i - 1) * 60) + 'px 0"></span>');
     h += '</div>' +
@@ -2530,6 +2957,8 @@
     var act = el.getAttribute('data-act'), arg = el.getAttribute('data-arg');
     if (act === 'input') { try { el.focus(); } catch (e) {} return; }
     if (act === 'none') return;
+    // Keep the trusted click/A gesture for HTML5 media play().
+    if (act === 'archive-play') { run(act, arg, el); return; }
     pressAnim(el, function () { run(act, arg, el); });
   }
 
@@ -2545,6 +2974,24 @@
         break;
       case 'search': sound('decide'); go('search', ''); break;
       case 'title': sound('banner'); go('title', arg); break;
+      case 'archive': sound('decide'); go('archive'); break;
+      case 'archive-category': sound('banner'); go('archive-category', arg); break;
+      case 'archive-filter': sound('banner'); go('archive-filter', arg); break;
+      case 'archive-video': sound('banner'); go('archive-video', arg); break;
+      case 'archive-search-page': ARCHIVE_SEARCH_PAGE = Math.max(1, parseInt(arg, 10) || 1); route(); break;
+      case 'archive-play':
+        var av = $('archive-player'), avs = $('archive-player-status');
+        if (!av) break;
+        sound('decide');
+        try {
+          var playback = av.play();
+          if (playback && playback.catch) playback.catch(function () { if (avs) avs.innerHTML = esc(T('archive_play_failed')); });
+        } catch (e) { if (avs) avs.innerHTML = esc(T('archive_play_failed')); }
+        break;
+      case 'archive-quality':
+        var aq = String(arg || '').split('|');
+        if (aq.length === 2 && archiveFind(aq[0])) { ARCHIVE_QUALITY[aq[0]] = aq[1] === 'lq' ? 'lq' : 'hq'; route(); }
+        break;
       case 'cat': sound('decide'); go('list', 'cat:' + arg); break;
       case 'list':
         sound(parseHash().view === 'list' ? 'tab' : 'decide');
@@ -2563,6 +3010,15 @@
       case 'game': sound('banner'); go('game', arg); break;
       case 'tab': sound('tab'); replaceCurrent('downloads', arg); break;
       case 'balance': case 'funds': sound('decide'); go('funds'); break;
+      case 'guestfund':
+        var guestAmount = Math.max(0, parseInt(arg, 10) || 0);
+        if (guestAmount && WALLET.bal + guestAmount <= MAX_BAL) {
+          addFunds(guestAmount, 'guest', 'PC Guest');
+          report('guest-credit:' + guestAmount);
+          sound('ok');
+          route();
+        }
+        break;
       case 'prepaid': sound('decide'); go('code'); break;
       case 'ccard': sound('decide'); go('ccamt'); break;
       case 'cards': sound('decide'); go('cards'); break;
@@ -2613,6 +3069,7 @@
         break;
       case 'wish': toggleWish(arg, el); break;
       case 'download': sound('decide'); go('dl', arg); break;
+      case 'pcdownload': sound('decide'); pcDownload(arg); break;
       case 'dlnext': sound('decide'); go('dlc', arg); break;
       case 'dsel': sound('decide'); go('downloads', arg); break;
       case 'offers': dialog(esc(T('no_offers')) + '<br>' + esc(T('all_free')), [{ label: T('ok'), primary: true }]); break;
@@ -2650,7 +3107,7 @@
           acquiredDialog(arg);
         } else startDownload(arg);
         break;
-      case 'dlnow': startDownload(arg); break;
+      case 'dlnow': if (PC_WEB) pcDownload(arg); else startDownload(arg); break;
       case 'shot': sound('banner'); go('shot', arg); break;
       case 'shotgo': sound('cursor'); replaceCurrent('shot', arg); break;
       case 'dlremove': removeDownload(arg); break;
@@ -2751,6 +3208,21 @@
         sound('decide');
         replaceCurrent(v, this.value);
       };
+    }
+    var archiveSearch = $('archive-search');
+    if (archiveSearch) {
+      var archiveTimer = null, archiveLast = archiveSearch.value;
+      function updateArchiveInput() {
+        clearTimeout(archiveTimer);
+        archiveTimer = setTimeout(function () {
+          if (archiveSearch.value === archiveLast) return;
+          archiveLast = archiveSearch.value;
+          ARCHIVE_QUERY = archiveLast;
+          ARCHIVE_SEARCH_PAGE = 1;
+          updateArchiveSearch();
+        }, 200);
+      }
+      archiveSearch.oninput = archiveSearch.onkeyup = archiveSearch.onchange = archiveSearch.onblur = updateArchiveInput;
     }
     var s = $('search-in');
     if (!s) return;
@@ -3119,8 +3591,12 @@
             monitor();
           }
         });
-        scanSd(function () { refreshIf(['downloads', 'title', 'dlc']); });
         var v = parseHash().view;
+        // Scanning the SD can take several seconds and is only needed by pages
+        // that display installed titles or storage/download state.
+        if (v === 'downloads' || v === 'dl' || v === 'dlc' || v === 'game' || v === 'mymenu' || v === 'queue' || v === 'dlp') {
+          scanSd(function () { refreshIf(['downloads', 'title', 'dlc']); });
+        }
         if (langSynced || v === 'settings' || v === 'downloads' || v === 'dl' || v === 'dlc' || v === 'game' || v === 'mymenu' || v === 'queue' || v === 'dlp') route();
       });
     }

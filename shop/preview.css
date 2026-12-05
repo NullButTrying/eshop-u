@@ -1,0 +1,6 @@
+* { box-sizing: border-box; }
+html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; }
+body { background: #17191d; }
+.portal { position: fixed; inset: 0; overflow: hidden; background: #17191d; }
+.frame-wrap { position: absolute; left: 50%; top: 50%; width: 1280px; height: 720px; transform-origin: center center; }
+iframe { display: block; width: 1280px; height: 720px; border: 0; background: #fff; }

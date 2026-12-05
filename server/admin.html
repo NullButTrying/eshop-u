@@ -223,7 +223,7 @@ const VIEWS = {
   async publish() {
     $("#main").innerHTML = `<div class="card"><h2>Publish to ${esc(SITE)}</h2>
       <p class="muted">Builds the static store (page, catalog, global.json, apps, and uploaded images) and publishes it with
-      <a href="https://surge.sh" target="_blank" rel="noopener">surge.sh</a>. Nintendo images are never published.</p>
+      <a href="https://surge.sh" target="_blank" rel="noopener">surge.sh</a>. Catalog artwork stays on its CDN; only the small rating sprites needed by the PC view are included.</p>
       <p>First, open a terminal on this PC and run <code>npx surge login</code> (create a free account or sign in).
       If someone else owns the domain, change <code>ESHOPU_GLOBAL</code> and <code>GLOBAL_HOST</code> in <code>src/config.h</code>.</p>
       <p class="flex"><button class="pri" id="pub">Publish now</button><button id="dry">Build a local copy</button></p>

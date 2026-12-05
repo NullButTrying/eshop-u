@@ -1428,8 +1428,8 @@ static bool skip_header(const char *line, int len) {
     return false;
 }
 
-static struct sockaddr_in s_hbUp, s_glUp;
-static bool s_hbOk = false, s_glOk = false;
+static struct sockaddr_in s_hbUp, s_glUp, s_arUp;
+static bool s_hbOk = false, s_glOk = false, s_arOk = false;
 
 static bool cached_addr(struct sockaddr_in *cache, bool *okFlag, const char *host, struct sockaddr_in *out) {
     OSLockMutex(&s_upMutex);
@@ -1448,25 +1448,28 @@ static bool cached_addr(struct sockaddr_in *cache, bool *okFlag, const char *hos
 }
 static bool global_addr(struct sockaddr_in *out) { return cached_addr(&s_glUp, &s_glOk, GLOBAL_HOST, out); }
 static bool hbas_addr(struct sockaddr_in *out) { return cached_addr(&s_hbUp, &s_hbOk, HBAS_HOST, out); }
+static bool archive_addr(struct sockaddr_in *out) { return cached_addr(&s_arUp, &s_arOk, ARCHIVE_STREAM_HOST, out); }
 static struct sockaddr_in s_rvUp;
 static bool s_rvOk = false;
 static bool rev_addr(struct sockaddr_in *out) { return cached_addr(&s_rvUp, &s_rvOk, REVIEWS_HOST, out); }
 
 // mode 1: /__hbas__/ goes to the App Store CDN; mode 2: /__global__/ goes to the global eShop-U
-// site (apps and news for everyone); mode 3: /__rev__/ goes to the reviews server (Mii pictures).
+// site (apps and news for everyone); mode 3: /__rev__/ goes to the reviews server (Mii pictures);
+// mode 4: /__archive__/ relays archived MP4 byte-range requests through the local HTTP origin.
 // The prefix is removed.
 static void proxy(int c, const char *raw, uint8_t *pbuf, int pbufSize, int mode = 0) {
-    bool hb = mode == 1, gl = mode == 2, rv = mode == 3;
+    bool hb = mode == 1, gl = mode == 2, rv = mode == 3, ar = mode == 4;
     // Target = text between "GET " and the next space, as sent by the browser.
     const char *t = raw + 4, *te = strchr(t, ' ');
     if (!te || te - t > 1500 || t[0] != '/') { reply(c, 400, "text/plain", "bad", 3); return; }
     if (hb) t += 9;  // "/__hbas__/x" -> "/x"
     if (gl) t += 11; // "/__global__/x" -> "/x"
     if (rv) t += 8;  // "/__rev__/x" -> "/x"
+    if (ar) t += 12; // "/__archive__/x" -> "/x"
     bool trace = s_proxied < 3; // the first requests of each launch, step by step
     OSTime t0 = OSGetTime();
     struct sockaddr_in up;
-    if (!(hb ? hbas_addr(&up) : gl ? global_addr(&up) : rv ? rev_addr(&up) : upstream_addr(&up))) { reply(c, 502, "text/plain", "dns", 3); return; }
+    if (!(hb ? hbas_addr(&up) : gl ? global_addr(&up) : rv ? rev_addr(&up) : ar ? archive_addr(&up) : upstream_addr(&up))) { reply(c, 502, "text/plain", "dns", 3); return; }
     int msAddr = (int) OSTicksToMilliseconds(OSGetTime() - t0);
     int s = RPLWRAP(socket)(AF_INET, SOCK_STREAM, IPPROTO_TCP);
     if (s < 0) { reply(c, 502, "text/plain", "socket", 6); return; }
@@ -1491,8 +1494,9 @@ static void proxy(int c, const char *raw, uint8_t *pbuf, int pbufSize, int mode 
     int msConn = (int) OSTicksToMilliseconds(OSGetTime() - t0);
     if (!conn) {
         RPLWRAP(socketclose)(s);
-        if (hb) s_hbOk = false; else if (gl) s_glOk = false; else if (rv) s_rvOk = false; else s_upOk = false; // resolve again next time
-        if (trace) diag("proxy: connection failed (%s, %d ms)", hb ? HBAS_HOST : gl ? GLOBAL_HOST : rv ? REVIEWS_HOST : g_cfg.host, msConn);
+        if (hb) s_hbOk = false; else if (gl) s_glOk = false; else if (rv) s_rvOk = false; else if (ar) s_arOk = false; else s_upOk = false; // resolve again next time
+        const char *host = hb ? HBAS_HOST : gl ? GLOBAL_HOST : rv ? REVIEWS_HOST : ar ? ARCHIVE_STREAM_HOST : g_cfg.host;
+        if (trace) diag("proxy: connection failed (%s, %d ms)", host, msConn);
         reply(c, 502, "text/plain", "connect", 7);
         return;
     }
@@ -1503,6 +1507,7 @@ static void proxy(int c, const char *raw, uint8_t *pbuf, int pbufSize, int mode 
     if (hb) n += snprintf(o + n, cap - n, "Host: " HBAS_HOST "\r\n");
     else if (gl) n += snprintf(o + n, cap - n, "Host: " GLOBAL_HOST "\r\n");
     else if (rv) n += snprintf(o + n, cap - n, "Host: " REVIEWS_HOST "\r\n");
+    else if (ar) n += snprintf(o + n, cap - n, "Host: " ARCHIVE_STREAM_HOST "\r\n");
     else if (g_cfg.port == 80) n += snprintf(o + n, cap - n, "Host: %s\r\n", g_cfg.host);
     else n += snprintf(o + n, cap - n, "Host: %s:%d\r\n", g_cfg.host, g_cfg.port);
     const char *line = strstr(raw, "\r\n");
@@ -1638,6 +1643,11 @@ static void handle(int c, int w) {
     else q = (char *) "";
 
     if (strcmp(path, "/__plugin__/alive") == 0) { reply(c, 200, "text/plain", "ok", 2); return; }
+    if (strcmp(path, "/__plugin__/archive-proxy") == 0) {
+        static const char capability[] = "archive-proxy-v1";
+        reply(c, 200, "text/plain", capability, sizeof(capability) - 1);
+        return;
+    }
     if (strcmp(path, "/__plugin__/space") == 0) { handle_space(c); return; }
     static int s_logged = 0;
     if (strncmp(path, "/__plugin__/", 12) == 0) {
@@ -1647,6 +1657,16 @@ static void handle(int c, int w) {
     else if (strncmp(path, "/__hbas__/", 10) == 0) { proxy(c, raw, s_pbuf[w], sizeof(s_pbuf[w]), 1); return; }
     else if (strncmp(path, "/__global__/", 12) == 0) { proxy(c, raw, s_pbuf[w], sizeof(s_pbuf[w]), 2); return; }
     else if (strncmp(path, "/__rev__/mii/", 13) == 0) { proxy(c, raw, s_pbuf[w], sizeof(s_pbuf[w]), 3); return; }
+    else if (strncmp(path, "/__archive__/", 13) == 0) {
+        // Fixed route for captured MP4 files; this is not a general purpose proxy.
+        const char *v = path + 13;
+        bool valid = strlen(v) == 83 && v[14] == '/' && strcmp(v + 79, ".mp4") == 0;
+        for (int i = 0; valid && i < 14; i++) valid = v[i] >= '0' && v[i] <= '9';
+        for (int i = 15; valid && i < 79; i++) valid = hexv(v[i]) >= 0;
+        if (!valid) { reply(c, 404, "text/plain", "not found", 9); return; }
+        proxy(c, raw, s_pbuf[w], sizeof(s_pbuf[w]), 4);
+        return;
+    }
     else if (s_proxy) {
         // The original eShop images the console got for itself (assets.cpp), from memory.
         uint32_t alen = 0;

@@ -4,6 +4,8 @@ This is **optional**. With no setup, the plugin already uses the default store `
 
 A server of your own is for a store with your own apps, users and reviews. The Wii U then loads the page, the catalog, the programs, the prices and the reviews from it, and it needs a PC with Python 3.
 
+The GitHub release includes `eshop-u-server-v1.4.5.zip` with the runnable server, storefront files, admin portal, and guides. Extract the ZIP and run the command below from its folder.
+
 With your own server, global apps and news from the default store are also added to your store; your `/admin` manages only your own server.
 
 Reviews of your own programs stay on your server. Homebrew App Store apps and the default store's global apps always use the global reviews, shared by every console, even in your store.

@@ -37,6 +37,7 @@ Photos of eShop-U running on a Wii U GamePad.
 - **Homebrew:** your store's apps (`.wuhb`, `.rpx`) and Aroma plugins (`.wps`), plus the Homebrew App Store list. They install straight to the SD card.
 - **Homebrew channels (WUP):** installed to the console memory or a USB drive. Commercial title IDs are refused.
 - **Your installed games:** versions, updates, DLC and size.
+- **Archived Videos:** a searchable shelf of classic eShop trailers with categories and selectable stream quality. See the [archived video guide](docs/ARCHIVED_VIDEOS.md) for playback and error 11-2052 troubleshooting.
 - Wara Wara Plaza's "Nintendo eShop" button opens the program's page.
 - Reviews, wish list, activity, a simulated balance, background music, and 8 languages.
 - **Global reviews:** stars and comments on Homebrew App Store apps and the default store's apps are shared by every console, signed with your account and Mii.
@@ -45,13 +46,15 @@ Photos of eShop-U running on a Wii U GamePad.
 - **Default store** at `http://eshop-u.surge.sh`, ready with no setup, plus global apps and news for every user.
 - **Your own server** with an **admin portal**: users, blocks, apps, news, reviews, and a store notice.
 
-Current plugin release: **1.4.4**. See [the release notes](CHANGELOG.md) for changes in this version.
+Current plugin release: **1.4.5**. See [the release notes](CHANGELOG.md) for changes in this version.
 
 ## Requirements
 
 - A Wii U with **Aroma**, **Mocha**, and **Inkay** (Pretendo Network).
 
 That's all: no PC, no Python and no server of your own. The plugin already comes with a default store.
+
+For a ready-to-run PC server, download `eshop-u-server-v1.4.5.zip` from [Releases](https://github.com/eithancrea-true/eshop-u/releases), extract it, and run `python server/shop_server.py` from the extracted folder.
 
 ## Install
 
@@ -99,7 +102,7 @@ wsl -d Ubuntu -- bash scripts/build-wsl.sh
 - [wut](https://github.com/devkitPro/wut) (devkitPro)
 - [Homebrew App Store](https://hb-app.store) (fortheusers.org)
 - Card logos: Wikimedia Commons. They are trademarks of their owners.
-- Wii U and Nintendo eShop are trademarks of Nintendo. Nintendo's images and sounds are **not included**: each console downloads the images for personal use (the plugin does it, or `tools/get_assets.py` for a PC server).
+- Wii U and Nintendo eShop are trademarks of Nintendo. Original eShop interface artwork and sounds are **not included**: each console downloads interface images for personal use (the plugin does it, or `tools/get_assets.py` for a PC server). The archived-video shelf includes its catalog cover thumbnails.
 
 ## License
 

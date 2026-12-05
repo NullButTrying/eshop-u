@@ -29,6 +29,7 @@ import json
 from urllib.parse import urlsplit, parse_qs
 import os
 import re
+import ssl
 import struct
 import sys
 import threading
@@ -38,6 +39,7 @@ from datetime import datetime
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 
 import admin
+import archived_videos
 
 BASE = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 ROOT = os.path.join(BASE, "shop")
@@ -62,6 +64,8 @@ PLUGIN_UPDATE_FILE = os.path.join(PLUGIN_UPDATE_DIR, "eshop-u.wps")
 PLUGIN_UPDATE_META = os.path.join(PLUGIN_UPDATE_DIR, "latest.json")
 PLUGIN_UPDATE_TTL = 3600
 PLUGIN_UPDATE_MAX = 32 * 1024 * 1024
+NINTENDO_CA_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "certs", "nintendo-ca.pem")
+_nintendo_tls_context = None
 SYNC_EVERY = 10         # seconds between attempts to reach FTPiiU
 MII_REFRESH = 3600       # re-read the Mii portraits at most once an hour
 
@@ -363,6 +367,10 @@ class ShopHandler(SimpleHTTPRequestHandler):
 
     def do_GET(self):
         update_path = urlsplit(self.path).path
+        if update_path.startswith("/ninja/wayback/"):
+            if not archived_videos.serve(self, update_path.rsplit("/", 1)[-1]):
+                self.send_error(404, "unknown archived video")
+            return
         if update_path == "/__eshopu__/plugin-update":
             self.plugin_update_manifest()
             return
@@ -411,6 +419,10 @@ class ShopHandler(SimpleHTTPRequestHandler):
         if self.path.startswith("/__global__/") and ".." not in self.path:
             self.serve_remote(GLOBAL_HOST, self.path[len("/__global__"):])
             return
+        m = re.match(r"^/__kanzashi__/i/([0-9a-f]{64}\.jpg)$", urlsplit(self.path).path, re.I)
+        if m:
+            self.serve_kanzashi(m.group(1).lower())
+            return
         m = re.match(r"^/mii/(\d{1,12})\.png", self.path)
         if m:
             self.serve_mii(m.group(1))
@@ -422,6 +434,14 @@ class ShopHandler(SimpleHTTPRequestHandler):
             self.serve_hbas(m.group(1))
             return
         super().do_GET()
+
+    def do_HEAD(self):
+        path = urlsplit(self.path).path
+        if path.startswith("/ninja/wayback/"):
+            if not archived_videos.serve(self, path.rsplit("/", 1)[-1]):
+                self.send_error(404, "unknown archived video")
+            return
+        super().do_HEAD()
 
     def do_POST(self):
         if self.path.startswith("/admin/api/"):
@@ -558,6 +578,36 @@ class ShopHandler(SimpleHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def serve_kanzashi(self, filename):
+        """Proxy official CDN artwork for browsers that reject Nintendo's certificate chain."""
+        import urllib.request
+        try:
+            global _nintendo_tls_context
+            if _nintendo_tls_context is None:
+                _nintendo_tls_context = (ssl.create_default_context(cafile=NINTENDO_CA_FILE)
+                                         if os.path.isfile(NINTENDO_CA_FILE) else ssl.create_default_context())
+                if hasattr(ssl, "VERIFY_X509_STRICT"):
+                    # Keep hostname and chain verification while accepting Nintendo's legacy root CA.
+                    _nintendo_tls_context.verify_flags &= ~ssl.VERIFY_X509_STRICT
+            request = urllib.request.Request(
+                "https://kanzashi-wup.cdn.nintendo.net/i/" + filename,
+                headers={"User-Agent": "eShop-U artwork proxy"})
+            with urllib.request.urlopen(request, timeout=12, context=_nintendo_tls_context) as response:
+                body = response.read((8 << 20) + 1)
+                content_type = response.headers.get("Content-Type", "image/jpeg")
+            if len(body) > 8 << 20:
+                raise ValueError("image is too large")
+        except Exception as e:
+            say("[art] Nintendo CDN request failed for %s: %s" % (filename, e))
+            self.send_error(502, "Nintendo artwork is temporarily unavailable")
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "public, max-age=86400")
+        self.end_headers()
+        self.wfile.write(body)
+
     def save_bgm(self, bgm):
         if bgm not in BGM_ALLOWED:
             self.send_error(400, "unknown track")
@@ -585,10 +635,16 @@ class ShopHandler(SimpleHTTPRequestHandler):
 
     def end_headers(self):
         # Keep static art reusable as pages are redrawn; API and HTML responses stay fresh.
-        path = urlsplit(self.path).path.lower()
-        if (path.startswith(("/ninja/img/", "/img/")) or
+        parsed = urlsplit(self.path)
+        path = parsed.path.lower()
+        if (path.startswith(("/ninja/img/", "/img/", "/__kanzashi__/i/")) or
                 (path.startswith("/__hbas__/packages/") and ("/icon.png" in path or "/screen" in path))) and \
                 path.endswith((".png", ".svg", ".jpg", ".jpeg", ".gif", ".webp", ".ico")):
+            self.send_header("Cache-Control", "public, max-age=86400")
+        elif path == "/archived-videos.json":
+            self.send_header("Cache-Control", "public, max-age=3600")
+        elif path.startswith("/ninja/") and path.endswith((".js", ".css")) and parse_qs(parsed.query).get("v"):
+            # The page versions these URLs so an updated applet skips an old asset cache.
             self.send_header("Cache-Control", "public, max-age=86400")
         else:
             self.send_header("Cache-Control", "no-store, max-age=0")

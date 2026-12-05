@@ -45,6 +45,9 @@ backups/
 # Editors and OS
 .vscode/
 .idea/
+shop/.surge/
+dist/
+**/.wrangler/
 *.swp
 *~
 .DS_Store

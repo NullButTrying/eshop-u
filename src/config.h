@@ -5,6 +5,7 @@
 #define MUSIC_DIR_REL "wiiu/eshop-u/music"   // user's own .bfstm files (seasonal music)
 #define GLOBAL_HOST "eshop-u.surge.sh"   // default store + global apps and news for everyone
 #define LOCAL_PORT 8571                     // in-eShop local server (Mii, music, downloads)
+#define ARCHIVE_STREAM_HOST "eshop-u-archive-stream.mirnuvikiara.workers.dev"
 // Global reviews (reviews/worker.js on Cloudflare): Homebrew App Store apps and the default store's apps.
 #define REVIEWS_HOST "eshop-u-reviews.mirnuvikiara.workers.dev"
 #define LANG_MIGRATION_VER "1.4.2"
