@@ -7,6 +7,7 @@
 - Added the archived video catalog importer, same-origin cover thumbnails, local Python streaming support, and setup/playback notes in `docs/ARCHIVED_VIDEOS.md`.
 - Added a ready-to-run `eshop-u-server-v1.4.5.zip` release bundle with the PC server, storefront, admin portal, and documentation.
 - Improved the PC portal's archived video paths, Nintendo interface sprites, review artwork, and top bar/category styling.
+- Fixed an undefined QR banner reference that prevented all program detail pages from rendering.
 - Disabled experimental QR scanning and PC-to-Wii U handoff.
 
 ## 1.4.4

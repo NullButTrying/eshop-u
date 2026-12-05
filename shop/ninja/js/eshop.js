@@ -1028,7 +1028,7 @@
     else main = link('btn-blue', 'download', it.id, esc(T('goto_buy')));
     var desc = loc(it, 'description') || '';
     var long = desc.length > 260 || (desc.match(/\n/g) || []).length > 3;
-    return qrBanner + '<div class="hero">' + art(it, 'banner') + '</div>' +
+    return '<div class="hero">' + art(it, 'banner') + '</div>' +
       '<div class="tp2">' +
         '<div class="tp2-side">' + main +
           link('btn-white' + (wish[it.id] ? ' on' : ''), 'wish', it.id, wishInner(!!wish[it.id])) +
