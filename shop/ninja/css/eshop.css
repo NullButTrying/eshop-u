@@ -790,14 +790,15 @@ body.no-top #main { padding-top: 62px; }
 .ur-bar-on { display: block; height: 30px; background: #00c5e8; }
 .ur-write { width: 360px; margin: 6px 0 0 auto; }
 .ur-msg { font-size: 20px; color: #888; padding: 10px 16px; }
-.ur-item { position: relative; min-height: 96px; margin: 0 0 14px; padding: 14px 20px 14px 122px; background: #fff; border-radius: 12px; box-shadow: 0 2px 5px rgba(0,0,0,.15); }
+.ur-item { position: relative; min-height: 124px; margin: 0 0 14px; padding: 14px 20px 14px 122px; background: #fff; border-radius: 12px; box-shadow: 0 2px 5px rgba(0,0,0,.15); }
 .ur-item.mine { box-shadow: 0 0 0 3px #ffb35c, 0 2px 5px rgba(0,0,0,.15); }
-.ur-mii { position: absolute; left: 16px; top: 12px; width: 90px; height: 90px; border-radius: 45px; background: #eef4f8; border: 3px solid #fff; box-shadow: 0 1px 4px rgba(0,0,0,.3); }
+.ur-mii { position: absolute; left: 16px; top: 16px; width: 90px; height: 90px; border-radius: 50%; overflow: hidden; object-fit: cover; background: #eef4f8; border: 3px solid #fff; box-shadow: 0 1px 4px rgba(0,0,0,.3); }
 .ur-top { overflow: hidden; }
 .ur-name { font-size: 22px; font-weight: bold; color: #323232; margin-right: 16px; vertical-align: middle; }
 .ur-date { font-size: 17px; color: #999; margin-left: 14px; vertical-align: middle; }
 .ur-text { font-size: 20px; line-height: 29px; color: #444; margin-top: 8px; word-wrap: break-word; }
 .ur-tags { font-size: 16px; color: #888; margin-top: 8px; }
+.rv-readonly { padding-left: 0; }
 .rvf-head { display: -webkit-box; -webkit-box-align: center; margin: 4px 0 14px; }
 .rvf-icon { width: 90px; height: 90px; border-radius: 10px; overflow: hidden; position: relative; display: block; box-shadow: 0 1px 4px rgba(0,0,0,.3); margin-right: 20px; }
 .rvf-name { font-size: 28px; font-weight: bold; color: #333; }

@@ -1156,7 +1156,7 @@
     var any = false;
     for (var i = 0; i < data.items.length; i++) if (wish[data.items[i].id]) { h += listRow(data.items[i]); any = true; }
     if (!any) h += '<div class="mm2-text">' + esc(T('wish_empty')) + '</div>';
-    h += sec(T('rate_sec')) + bigBtn('rate', null, '<span class="bb-ico ico-list"></span>' + esc(T('rate_btn')));
+    if (!PC_WEB) h += sec(T('rate_sec')) + bigBtn('rate', null, '<span class="bb-ico ico-list"></span>' + esc(T('rate_btn')));
     h += sec(T('history')) + bigBtn('downloads', null, esc(T('your_dl'))) + bigBtn('queue', null, esc(T('dl_status'))) + bigBtn('activity', null, esc(T('activity')));
     h += sec(T('settings_sec')) + bigBtn('settings', null, esc(T('settings_btn')));
     return h;
@@ -2774,6 +2774,7 @@
   //    (the plugin forwards them to the eShop-U reviews server).
   //  - A store on someone's own server: its own programs' reviews stay on that server.
   var GLOBAL_SITE = 'eshop-u.surge.sh';
+  var REVIEWS_API = 'https://eshop-u-reviews.mirnuvikiara.workers.dev';
   var REV = {};          // item id -> server answer { me, reviews }
   var RVF = null;        // review form state
   function ident() { return '&pid=' + (PID || '') + '&user=' + encodeURIComponent((PLUG && PLUG.user) || ''); }
@@ -2783,9 +2784,13 @@
   }
   function revApi(what, q, done, global) {
     var x = new XMLHttpRequest(), url;
+    if (PC_WEB && what !== 'reviews' && what !== 'ratings') { done(null); return; }
     if (global) {
-      if (!PLUG || !LOCAL) { done(null); return; } // only the plugin can reach the global reviews
-      url = LOCAL + '/grev/' + what + '?' + q + '&t=' + new Date().getTime();
+      if (PC_WEB) url = REVIEWS_API + '/' + what + '?' + q + '&t=' + new Date().getTime();
+      else {
+        if (!PLUG || !LOCAL) { done(null); return; } // the console reaches the global reviews through its plugin
+        url = LOCAL + '/grev/' + what + '?' + q + '&t=' + new Date().getTime();
+      }
     } else {
       url = '/__eshopu__/' + what + '?' + q + ident() + '&t=' + new Date().getTime();
     }
@@ -2813,6 +2818,7 @@
   function miiSrc(r, global) {
     if (r.mine && MII) return MII;
     if (!r.pid) return '';
+    if (global && PC_WEB) return REVIEWS_API + '/mii/' + r.pid + '.png';
     return global ? (LOCAL && LOCAL !== '/__plugin__' ? LOCAL : '') + '/__rev__/mii/' + r.pid + '.png' : '/mii/' + r.pid + '.png'; // global: uploaded by each console
   }
   function pct(a, b) { return a + b ? Math.round(a * 100 / (a + b)) : 50; }
@@ -2840,7 +2846,8 @@
     h += '</ul></div></div>';
     h += '<dl class="ur-inq"><dt>' + esc(T('rv_who_q')) + '</dt>' + barHtml(who[0], who[1], T('rv_everyone'), T('rv_gamers')) +
       '<dt>' + esc(T('rv_style_q')) + '</dt>' + barHtml(sty[0], sty[1], T('rv_casual'), T('rv_intense')) + '</dl>';
-    h += '<div class="ur-write">' + link('btn-white rv-wbtn', 'rvwrite', id, esc(T(mine ? 'rv_edit' : 'rv_write'))) + '</div>';
+    h += PC_WEB ? '<div class="ur-msg rv-readonly">' + esc(T('rv_readonly')) + '</div>' :
+      '<div class="ur-write">' + link('btn-white rv-wbtn', 'rvwrite', id, esc(T(mine ? 'rv_edit' : 'rv_write'))) + '</div>';
     h += '<div class="tsec">' + esc(T('rv_list', n)) + '</div>';
     if (r.err) h += '<div class="ur-msg">' + esc(T('rv_offline')) + '</div>';
     else if (!n) h += '<div class="ur-msg">' + esc(T('rv_none')) + '</div>';
@@ -2887,6 +2894,7 @@
   function canRate(id) { return !!(ACQ[id] || INST[id]); }
 
   views.rvform = function (id) {
+    if (PC_WEB) return crumb(T('rv_write_t')) + '<div class="ur-msg rv-readonly">' + esc(T('rv_readonly')) + '</div>';
     var it = byId[id];
     if (!it) return '<div class="empty">' + esc(T('loading')) + '</div>';
     var r = REV[id], mine = null, i;
@@ -2912,6 +2920,7 @@
   };
 
   views.rate = function () {
+    if (PC_WEB) return crumb(T('rate_btn')) + '<div class="ur-msg rv-readonly">' + esc(T('rv_readonly')) + '</div>';
     var h = crumb(T('rate_btn')), any = false;
     for (var i = 0; i < data.items.length; i++) {
       var it = data.items[i];
@@ -2924,6 +2933,7 @@
   };
 
   function rvSend(id, del) {
+    if (PC_WEB) return;
     var ta = $('ur-text'), text = ta ? ta.value : '';
     if (!del && !RVF.stars) { sound('error'); dialog(esc(T('rv_need_stars')), [{ label: T('ok'), primary: true }]); return; }
     if (text.length > 200) text = text.substr(0, 200);
@@ -2963,6 +2973,7 @@
   }
 
   function run(act, arg, el) {
+    if (PC_WEB && (act === 'rvwrite' || act === 'rvstar' || act === 'rvopt' || act === 'rvsend' || act === 'rvdel')) return;
     switch (act) {
       case 'home': sound('top'); go('home'); break;
       case 'back': back(); break;
