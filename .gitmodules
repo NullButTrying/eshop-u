@@ -1,0 +1,3 @@
+[submodule "third_party/NUSspli"]
+	path = third_party/NUSspli
+	url = https://github.com/V10lator/NUSspli.git
