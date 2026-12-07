@@ -8,7 +8,7 @@
  * Catalog: catalog.json (this store) + the Homebrew App Store list (hb-app.store), read through /__hbas__/.
  */
 (function () {
-  var VERSION = '1.4.10';
+  var VERSION = '1.4.11-dev-nusspli';
 
   // ------------------------------------------------------------------ utils
   function $(id) { return document.getElementById(id); }
@@ -809,7 +809,9 @@
       var l = hbCat(HB_CATS[c]);
       if (l.length) h += portrait('cat:' + HB_CATS[c], T('cat_' + HB_CATS[c]), l);
     }
-    h += '</div><div class="credit">' + esc(T('hbas_credit')) + '</div>' + archivedShelf();
+    h += '</div><div class="credit">' + esc(T('hbas_credit')) + '</div>';
+    h += '<div class="ribbon"><span>NUSspli</span></div>' + bigBtn('nusspli', null, '<span class="bb-ico ico-download"></span> NUSspli Download Manager');
+    h += archivedShelf();
     return h;
   };
   var hbTried = false;
@@ -1158,7 +1160,34 @@
     if (!any) h += '<div class="mm2-text">' + esc(T('wish_empty')) + '</div>';
     if (!PC_WEB) h += sec(T('rate_sec')) + bigBtn('rate', null, '<span class="bb-ico ico-list"></span>' + esc(T('rate_btn')));
     h += sec(T('history')) + bigBtn('downloads', null, esc(T('your_dl'))) + bigBtn('queue', null, esc(T('dl_status'))) + bigBtn('activity', null, esc(T('activity')));
+    h += sec('NUSspli') + bigBtn('nusspli', null, '<span class="bb-ico ico-download"></span> NUSspli Download Manager');
     h += sec(T('settings_sec')) + bigBtn('settings', null, esc(T('settings_btn')));
+    return h;
+  };
+
+  // ------------------------------------------------------------------ NUSspli integration hub (dev branch)
+  // NUSspli currently remains a separate Aroma WUHB application. This page
+  // provides an in-store entry point without pretending the downloader is embedded.
+  views.nusspli = function () {
+    var h = crumb('NUSspli') +
+      '<div class="ribbon"><span>NUSspli Download Manager</span></div>' +
+      '<div class="mm2-text" style="font-size:20px;line-height:1.55">' +
+        '<b>Wii U download and installation utility</b><br><br>' +
+        'NUSspli is included in this development branch as an upstream project. Its downloader still runs as its own Aroma application; it is not yet embedded in the eShop-U applet.' +
+      '</div>' +
+      '<div class="ribbon"><span>Available in this test build</span></div>' +
+      '<div class="mm2-text">' +
+        '&#8226; Separate NUSspli app integration point<br>' +
+        '&#8226; NUSspli source pinned for reproducible testing<br>' +
+        '&#8226; eShop-U homebrew downloads remain available in the existing Downloads and Queue screens' +
+      '</div>' +
+      '<div class="ribbon"><span>How to test</span></div>' +
+      '<div class="mm2-text">' +
+        'Install the official NUSspli WUHB in <b>sd:/wiiu/apps/</b>, then launch NUSspli from the Wii U HOME Menu. Return to eShop-U to use this hub and the existing eShop-U download queue.' +
+      '</div>' +
+      '<div class="note">Official source: github.com/V10lator/NUSspli</div>' +
+      bigBtn('downloads', null, '<span class="bb-ico ico-download"></span> Open eShop-U Downloads') +
+      bigBtn('queue', null, '<span class="bb-ico ico-list"></span> View eShop-U Queue');
     return h;
   };
 
@@ -2983,6 +3012,7 @@
         if (arg && parseHash().view === 'charts') { sound('tab'); replaceCurrent('charts', arg); }
         else { sound('decide'); go('charts', arg); }
         break;
+      case 'nusspli': sound('decide'); go('nusspli'); break;
       case 'search': sound('decide'); go('search', ''); break;
       case 'title': sound('banner'); go('title', arg); break;
       case 'archive': sound('decide'); go('archive'); break;
