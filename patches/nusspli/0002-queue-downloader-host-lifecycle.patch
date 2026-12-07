@@ -10,7 +10,7 @@ the engine remains runnable and busy-state changes are no-ops.
 
 --- a/include/queue.h
 +++ b/include/queue.h
-@@ -74,0 +75,7 @@
+@@ -74,0 +75,8 @@
 +    // Lifecycle hooks supplied by the embedding application. Register these
 +    // before starting queue work. A NULL callback restores the safe default.
 +    typedef bool (*NUSspliShouldContinueFn)(void);
@@ -23,7 +23,7 @@ the engine remains runnable and busy-state changes are no-ops.
 +++ b/src/queue.c
 @@ -29 +28,0 @@
 -#include <state.h>
-@@ -35,0 +35,22 @@
+@@ -35,0 +35,19 @@
 +static NUSspliShouldContinueFn hostShouldContinue;
 +static NUSspliSetBusyFn hostSetBusy;
 +
@@ -43,16 +43,16 @@ the engine remains runnable and busy-state changes are no-ops.
 +    if(hostSetBusy != NULL)
 +        hostSetBusy(busy);
 +}
-@@ -139 +160 @@
+@@ -139,1 +157,1 @@
 -    disableApd();
 +    queueSetBusy(true);
-@@ -143 +164 @@
+@@ -143,1 +161,1 @@
 -        if(!AppRunning(true))
 +        if(!queueShouldContinue())
-@@ -164 +185 @@
+@@ -164,1 +182,1 @@
 -    enableApd();
 +    queueSetBusy(false);
-@@ -167 +188 @@
+@@ -167,1 +185,1 @@
 -    enableApd();
 +    queueSetBusy(false);
 --- a/src/downloader.c
