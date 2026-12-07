@@ -1,0 +1,140 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+Subject: [PATCH 2/4] queue/downloader: delegate app lifecycle to host
+
+Targets NUSspli 80be5b85983d52655b6e2a1a67beb39fa38f5229.
+
+The queue and downloader must not decide whether the standalone NUSspli
+application is running or directly inhibit the console APD. The embedding
+host supplies those lifecycle decisions. With no host callback installed,
+the engine remains runnable and busy-state changes are no-ops.
+
+--- a/include/queue.h
++++ b/include/queue.h
+@@ -72,6 +72,13 @@
+         uint32_t eta;
+     } QUEUE_DATA;
+ 
++    // Lifecycle hooks supplied by the embedding application. Register these
++    // before starting queue work. A NULL callback restores the safe default.
++    typedef bool (*NUSspliShouldContinueFn)(void);
++    typedef void (*NUSspliSetBusyFn)(bool busy);
++    void setQueueHostCallbacks(NUSspliShouldContinueFn shouldContinue, NUSspliSetBusyFn setBusy);
++    bool queueShouldContinue();
++    void queueSetBusy(bool busy);
++
+     bool initQueue();
+     void shutdownQueue();
+     int addToQueue(TitleData *data);
+--- a/src/queue.c
++++ b/src/queue.c
+@@ -26,11 +26,34 @@
+ #include <installer.h>
+ #include <list.h>
+ #include <menu/utils.h>
+ #include <queue.h>
+-#include <state.h>
+ 
+ #pragma GCC diagnostic ignored "-Wundef"
+ #include <coreinit/memdefaultheap.h>
+ #pragma GCC diagnostic pop
+ 
+ static LIST *titleQueue;
++static NUSspliShouldContinueFn hostShouldContinue;
++static NUSspliSetBusyFn hostSetBusy;
++
++void setQueueHostCallbacks(NUSspliShouldContinueFn shouldContinue, NUSspliSetBusyFn setBusy)
++{
++    hostShouldContinue = shouldContinue;
++    hostSetBusy = setBusy;
++}
++
++bool queueShouldContinue()
++{
++    return hostShouldContinue == NULL || hostShouldContinue();
++}
++
++void queueSetBusy(bool busy)
++{
++    if(hostSetBusy != NULL)
++        hostSetBusy(busy);
++}
+ 
+ bool initQueue()
+ {
+@@ -136,12 +159,12 @@
+     }
+ 
+     TitleData *last = NULL;
+-    disableApd();
++    queueSetBusy(true);
+     forEachListEntry(titleQueue, title)
+     {
+         removeFQ(last);
+-        if(!AppRunning(true))
++        if(!queueShouldContinue())
+             goto exitApd;
+ 
+         if(title->operation & OPERATION_DOWNLOAD)
+@@ -161,11 +184,11 @@
+     }
+ 
+     removeFQ(last);
+-    enableApd();
++    queueSetBusy(false);
+     return true;
+ exitApd:
+-    enableApd();
++    queueSetBusy(false);
+     return false;
+ }
+--- a/src/downloader.c
++++ b/src/downloader.c
+@@ -233,7 +233,7 @@
+ 
+     curlProgressData *data = (curlProgressData *)rawData;
+-    if(!AppRunning(false))
++    if(!queueShouldContinue())
+         data->error = CURLE_ABORTED_BY_CALLBACK;
+@@ -424,7 +424,7 @@
+-        while(AppRunning(true))
++        while(queueShouldContinue())
+@@ -445,7 +445,7 @@
+-        if(!closed && AppRunning(true))
++        if(!closed && queueShouldContinue())
+@@ -452,7 +452,7 @@
+-                if(!AppRunning(true))
++                if(!queueShouldContinue())
+@@ -474,7 +474,7 @@
+-            for(uint32_t i = 10 * FRAMERATE; i && AppRunning(true); --i)
++            for(uint32_t i = 10 * FRAMERATE; i && queueShouldContinue(); --i)
+@@ -503,7 +503,7 @@
+-        if(!AppRunning(true))
++        if(!queueShouldContinue())
+@@ -512,7 +512,7 @@
+-    if(AppRunning(true))
++    if(queueShouldContinue())
+         exitToHome(false);
+@@ -970,7 +970,7 @@
+-        if(!AppRunning(false) || cdata->error != CURLE_OK)
++        if(!queueShouldContinue() || cdata->error != CURLE_OK)
+@@ -997,7 +997,7 @@
+-    if(ret == CURLE_ABORTED_BY_CALLBACK && cdata->error == CURLE_ABORTED_BY_CALLBACK && AppRunning(false))
++    if(ret == CURLE_ABORTED_BY_CALLBACK && cdata->error == CURLE_ABORTED_BY_CALLBACK && queueShouldContinue())
+@@ -1403,7 +1403,7 @@
+-    while(cdata.running && AppRunning(true))
++    while(cdata.running && queueShouldContinue())
+@@ -1568,7 +1568,7 @@
+-    if(ramping && phaseStop && !userCancelled && ret == CURLE_ABORTED_BY_CALLBACK && cdata.error == CURLE_ABORTED_BY_CALLBACK && AppRunning(true))
++    if(ramping && phaseStop && !userCancelled && ret == CURLE_ABORTED_BY_CALLBACK && cdata.error == CURLE_ABORTED_BY_CALLBACK && queueShouldContinue())
+@@ -1661,7 +1661,7 @@
+-    if(!AppRunning(true))
++    if(!queueShouldContinue())
+@@ -2057,7 +2057,7 @@
+-    if(!AppRunning(true))
++    if(!queueShouldContinue())
+@@ -2075,7 +2075,7 @@
+-    for(int i = 0; i < tmd->num_contents && AppRunning(true); ++i)
++    for(int i = 0; i < tmd->num_contents && queueShouldContinue(); ++i)
+@@ -2103,7 +2103,7 @@
+-    if(!AppRunning(true))
++    if(!queueShouldContinue())
