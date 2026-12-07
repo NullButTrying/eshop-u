@@ -1,0 +1,109 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+Subject: [PATCH 1/4] ioQueue: remove standalone UI dependencies
+
+This patch is maintained by eShop-U against the pinned NUSspli submodule
+revision 80be5b85983d52655b6e2a1a67beb39fa38f5229.
+
+--- a/include/ioQueue.h
++++ b/include/ioQueue.h
+@@ -47,6 +47,7 @@
+     // caller stops whatever it does. Reacting to it (the dialog, the exit)
+     // happens on the UI side in uiDrainEvents(), so this stays callable
+     // from every thread without anyone answering who is allowed to draw.
+     bool checkForQueueErrors() __attribute__((__hot__));
++    FSError getIOQueueError();
+     size_t addToIOQueue(const void *buf, size_t size, size_t n, FSAFileHandle file) __attribute__((__hot__));
+     void flushIOQueue();
+     FSAFileHandle openFile(const char *patch, const char *mode, size_t filesize);
+--- a/src/ioQueue.c
++++ b/src/ioQueue.c
+@@ -26,7 +26,6 @@
+ #include <config.h>
+ #include <crypto.h>
+ #include <file.h>
+ #include <filesystem.h>
+ #include <ioQueue.h>
+ #include <thread.h>
+-#include <ui.h>
+ #include <utils.h>
+@@ -58,7 +57,6 @@
+     (void)argv;
+ 
+     FSError err;
+-    char errMsg[256];
+     uint32_t asl = activeWriteBuffer;
+     WriteQueueEntry *entry = queueEntries + asl;
+@@ -94,12 +92,9 @@
+     return 0;
+ 
+ ioError:
+-    // The dialog belongs to the UI thread: post it before the state becomes
+-    // visible here, so every later poll of checkForQueueErrors() finds both
+-    // - the message in the queue and the errno behind it. Whoever reaches a
+-    // frame next runs the dialog (uiDrainEvents).
+-    snprintf(errMsg, sizeof(errMsg), "Write error:\n%s\n\nThis is an unrecoverable error!\nPress any button to exit.", translateFSErr(err));
+-    uiPostError(errMsg);
++    // The host owns presentation. Publish the native error for the adapter
++    // after storing it; no UI work is permitted on this worker thread.
++    debugPrintf("NUSspli I/O write failed: %d", (int)err);
+     fwriteErrno = err;
+     return 1;
+ }
+@@ -137,6 +132,11 @@
+     return fwriteErrno != FS_ERROR_OK;
+ }
+ 
++FSError getIOQueueError()
++{
++    return fwriteErrno;
++}
++
+ void shutdownIOThread()
+ {
+     if(ioRunning)
+     {
+-        saveConfig(false);
+         flushIOQueue();
+@@ -207,31 +207,17 @@
+ void flushIOQueue()
+ {
+     OSMemoryBarrier();
+     if(queueEntries[activeWriteBuffer].file != 0)
+     {
+-        void *ovl = uiShowOverlay("Flushing queue, please wait...");
+         debugPrintf("Flushing...");
+ 
+         while(queueEntries[activeWriteBuffer].file != 0)
+         {
+             if(checkForQueueErrors())
+                 break;
+-
+-            // The I/O thread has to empty the ring to get here. Present a
+-            // frame rather than sleeping one: a breadcrumb only exists in a
+-            // presented frame, so the wait below is what carries the message
+-            // onto the screen, and its fade runs on its own from there. The
+-            // present is VSync paced, so the loop paces itself and no busy
+-            // wait is needed. Up to MAX_IO_QUEUE_ENTRIES megabytes can be
+-            // pending, which is why the wait is worth watching.
+-            //
+-            // Not uiPump(): that would drain posted errors and show a dialog
+-            // in the middle of the flush, and the detection above is what is
+-            // supposed to end this loop. See the note on checkForQueueErrors.
+-            uiPresentFrame();
++            // Headless engine mode: the storefront owns progress rendering.
++            OSSleepTicks(OSMillisecondsToTicks(1));
+         }
+ 
+-        if(ovl != NULL)
+-            uiHideOverlay(ovl);
+-
+         OSMemoryBarrier();
+     }
+@@ -251,7 +237,7 @@
+         return ret;
+     }
+ 
+-    debugPrintf("Error opening %s: %s!", path, translateFSErr(e));
++    debugPrintf("Error opening %s: FSA error %d", path, (int)e);
+     return 0;
+ }
