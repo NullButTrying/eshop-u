@@ -42,7 +42,7 @@ static volatile bool s_closing = false; // the eShop is shutting its sockets dow
 #pragma weak eshop_nus_cancel
 #pragma weak eshop_nus_retry
 static bool s_nusReady = false;
-static volatile uint32_t s_nusCancelId = 0;
+static volatile uint32_t s_nusCancelIds[16] = {0};
 static uint32_t s_nusInstance = 0;
 static int hexv(char ch);
 
@@ -50,10 +50,31 @@ static void nus_host_log(void *, int level, const char *message) {
     diag("NUSspli[%d]: %s", level, message ? message : "");
 }
 static bool nus_host_cancel(void *, uint32_t queue_id) {
-    return queue_id != 0 && __atomic_load_n(&s_nusCancelId, __ATOMIC_SEQ_CST) == queue_id;
+    if (!queue_id) return false;
+    for (unsigned i = 0; i < 16; ++i)
+        if (__atomic_load_n(&s_nusCancelIds[i], __ATOMIC_SEQ_CST) == queue_id) return true;
+    return false;
+}
+static void nus_host_cancel_set(uint32_t queue_id) {
+    if (!queue_id) return;
+    for (unsigned i = 0; i < 16; ++i) {
+        uint32_t expected = 0;
+        if (__atomic_compare_exchange_n(&s_nusCancelIds[i], &expected, queue_id, false,
+                                        __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST)) return;
+        if (expected == queue_id) return;
+    }
+}
+static void nus_host_cancel_clear(uint32_t queue_id) {
+    if (!queue_id) return;
+    for (unsigned i = 0; i < 16; ++i) {
+        uint32_t expected = queue_id;
+        __atomic_compare_exchange_n(&s_nusCancelIds[i], &expected, 0, false,
+                                    __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);
+    }
 }
 static bool nus_host_applet_running(void *) {
-    return !s_closing && s_nusInstance == g_es_instance;
+    return !s_closing && __atomic_load_n(&s_nusInstance, __ATOMIC_SEQ_CST) ==
+                         __atomic_load_n(&g_es_instance, __ATOMIC_SEQ_CST);
 }
 
 static bool nus_engine_init() {
@@ -65,9 +86,9 @@ static bool nus_engine_init() {
     host.log = nus_host_log;
     host.cancel_requested = nus_host_cancel;
     host.applet_running = nus_host_applet_running;
-    s_nusInstance = g_es_instance;
+    __atomic_store_n(&s_nusInstance, __atomic_load_n(&g_es_instance, __ATOMIC_SEQ_CST), __ATOMIC_SEQ_CST);
     s_nusReady = eshop_nus_init(&host);
-    if (!s_nusReady) s_nusInstance = 0;
+    if (!s_nusReady) __atomic_store_n(&s_nusInstance, 0, __ATOMIC_SEQ_CST);
     return s_nusReady;
 }
 static bool valid_title_id(const char *id) {
@@ -428,6 +449,8 @@ static void handle_nus_status(int c, const char *q) {
     }
     EShopNusStatus st; memset(&st, 0, sizeof(st));
     if (!eshop_nus_get_status(id, &st)) { reply_json(c, "{\"ok\":0,\"err\":\"not_found\"}"); return; }
+    if (st.state == ESHOP_NUS_DONE || st.state == ESHOP_NUS_FAILED || st.state == ESHOP_NUS_CANCELLED)
+        nus_host_cancel_clear(id);
     char out[320];
     snprintf(out, sizeof(out), "{\"ok\":1,\"id\":%u,\"state\":%u,\"position\":%u,\"files_done\":%u,\"files_total\":%u,\"bytes_done\":%llu,\"bytes_total\":%llu,\"eta\":%u}",
         (unsigned) st.queue_id, (unsigned) st.state, (unsigned) st.queue_position,
@@ -444,17 +467,14 @@ static void handle_nus_control(int c, const char *q, bool retry) {
         reply(c, 503, "application/json", e, (int) strlen(e)); return;
     }
     if (retry) {
-        __atomic_store_n(&s_nusCancelId, 0, __ATOMIC_SEQ_CST);
+        nus_host_cancel_clear(id);
         bool ok = eshop_nus_retry(id);
         reply_json(c, ok ? "{\"ok\":1}" : "{\"ok\":0,\"err\":\"rejected\"}");
         return;
     }
-    __atomic_store_n(&s_nusCancelId, id, __ATOMIC_SEQ_CST);
+    nus_host_cancel_set(id);
     bool ok = eshop_nus_cancel(id);
-    if (!ok) {
-        uint32_t expected = id;
-        __atomic_compare_exchange_n(&s_nusCancelId, &expected, 0, false, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);
-    }
+    if (!ok) nus_host_cancel_clear(id);
     reply_json(c, ok ? "{\"ok\":1}" : "{\"ok\":0,\"err\":\"rejected\"}");
 }
 
