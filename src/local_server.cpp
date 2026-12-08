@@ -396,31 +396,31 @@ static int dl_main(int, const char **) {
 static void handle_nus_enqueue(int c, const char *q) {
     char titleId[20], version[40] = "", install[8] = "1", usb[8] = "0";
     if (!qparam(q, "title", titleId, sizeof(titleId)) || !valid_title_id(titleId)) {
-        reply_json(c, "{\\"ok\\":0,\\"err\\":\\"title_id\\"}"); return;
+        reply_json(c, "{\"ok\":0,\"err\":\"title_id\"}"); return;
     }
     qparam(q, "version", version, sizeof(version));
     qparam(q, "install", install, sizeof(install));
     qparam(q, "usb", usb, sizeof(usb));
     if (!nus_engine_init()) {
-        const char *e = "{\\"ok\\":0,\\"err\\":\\"engine_unavailable\\"}";
+        const char *e = "{\"ok\":0,\"err\":\"engine_unavailable\"}";
         reply(c, 503, "application/json", e, (int) strlen(e)); return;
     }
     int id = eshop_nus_enqueue(titleId, version, strcmp(install, "0") != 0, strcmp(usb, "1") == 0);
-    if (id < 0) { reply_json(c, "{\\"ok\\":0,\\"err\\":\\"queue_rejected\\"}"); return; }
-    char out[96]; snprintf(out, sizeof(out), "{\\"ok\\":1,\\"id\\":%u}", (unsigned) id); reply_json(c, out);
+    if (id < 0) { reply_json(c, "{\"ok\":0,\"err\":\"queue_rejected\"}"); return; }
+    char out[96]; snprintf(out, sizeof(out), "{\"ok\":1,\"id\":%u}", (unsigned) id); reply_json(c, out);
 }
 static void handle_nus_status(int c, const char *q) {
     char value[20];
-    if (!qparam(q, "id", value, sizeof(value))) { reply_json(c, "{\\"ok\\":0,\\"err\\":\\"id\\"}"); return; }
+    if (!qparam(q, "id", value, sizeof(value))) { reply_json(c, "{\"ok\":0,\"err\":\"id\"}"); return; }
     uint32_t id = (uint32_t) strtoul(value, nullptr, 10);
     if (!nus_engine_init()) {
-        const char *e = "{\\"ok\\":0,\\"err\\":\\"engine_unavailable\\"}";
+        const char *e = "{\"ok\":0,\"err\":\"engine_unavailable\"}";
         reply(c, 503, "application/json", e, (int) strlen(e)); return;
     }
     EShopNusStatus st; memset(&st, 0, sizeof(st));
-    if (!eshop_nus_get_status(id, &st)) { reply_json(c, "{\\"ok\\":0,\\"err\\":\\"not_found\\"}"); return; }
+    if (!eshop_nus_get_status(id, &st)) { reply_json(c, "{\"ok\":0,\"err\":\"not_found\"}"); return; }
     char out[320];
-    snprintf(out, sizeof(out), "{\\"ok\\":1,\\"id\\":%u,\\"state\\":%u,\\"position\\":%u,\\"files_done\\":%u,\\"files_total\\":%u,\\"bytes_done\\":%llu,\\"bytes_total\\":%llu,\\"eta\\":%u}",
+    snprintf(out, sizeof(out), "{\"ok\":1,\"id\":%u,\"state\":%u,\"position\":%u,\"files_done\":%u,\"files_total\":%u,\"bytes_done\":%llu,\"bytes_total\":%llu,\"eta\":%u}",
         (unsigned) st.queue_id, (unsigned) st.state, (unsigned) st.queue_position,
         (unsigned) st.files_done, (unsigned) st.files_total,
         (unsigned long long) st.bytes_done, (unsigned long long) st.bytes_total, (unsigned) st.eta_seconds);
@@ -428,14 +428,14 @@ static void handle_nus_status(int c, const char *q) {
 }
 static void handle_nus_control(int c, const char *q, bool retry) {
     char value[20];
-    if (!qparam(q, "id", value, sizeof(value))) { reply_json(c, "{\\"ok\\":0,\\"err\\":\\"id\\"}"); return; }
+    if (!qparam(q, "id", value, sizeof(value))) { reply_json(c, "{\"ok\":0,\"err\":\"id\"}"); return; }
     uint32_t id = (uint32_t) strtoul(value, nullptr, 10);
     if (!nus_engine_init()) {
-        const char *e = "{\\"ok\\":0,\\"err\\":\\"engine_unavailable\\"}";
+        const char *e = "{\"ok\":0,\"err\":\"engine_unavailable\"}";
         reply(c, 503, "application/json", e, (int) strlen(e)); return;
     }
     bool ok = retry ? eshop_nus_retry(id) : eshop_nus_cancel(id);
-    reply_json(c, ok ? "{\\"ok\\":1}" : "{\\"ok\\":0,\\"err\\":\\"rejected\\"}");
+    reply_json(c, ok ? "{\"ok\":1}" : "{\"ok\":0,\"err\":\"rejected\"}");
 }
 
 static void handle_dl(int c, const char *q) {
