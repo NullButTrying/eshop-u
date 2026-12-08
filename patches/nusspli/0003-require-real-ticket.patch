@@ -11,7 +11,7 @@ only ticket accepted by this path.
 
 --- a/src/downloader.c
 +++ b/src/downloader.c
-@@ -2004,12 +2004,7 @@
+@@ -2004,15 +2004,9 @@
          switch(tikRes)
          {
              case 2:
