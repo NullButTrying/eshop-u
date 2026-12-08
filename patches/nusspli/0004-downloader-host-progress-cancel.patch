@@ -23,7 +23,7 @@ queueShouldContinue(), which the existing libcurl progress callback polls.
  static NUSspliShouldContinueFn hostShouldContinue;
  static NUSspliSetBusyFn hostSetBusy;
 +static NUSspliProgressFn hostProgress;
-@@ -51,5 +52,15 @@
+@@ -51,4 +52,15 @@
  void queueSetBusy(bool busy)
  {
      if(hostSetBusy != NULL)
@@ -44,14 +44,14 @@ queueShouldContinue(), which the existing libcurl progress callback polls.
  bool initQueue()
 --- a/src/downloader.c
 +++ b/src/downloader.c
-@@ -181,7 +181,6 @@
+@@ -181,6 +181,5 @@
  static size_t chunkWrite(const void *ptr, size_t size, size_t n, void *userdata);
  static void initParallel(void);
  static void deinitParallel(void);
  
 -static void *cancelOverlay = NULL;
  static CURLM *multi = NULL;
-@@ -200,12 +199,6 @@
+@@ -200,10 +199,4 @@
      curl_off_t written;
  } curlProgressData;
  
@@ -93,7 +93,7 @@ queueShouldContinue(), which the existing libcurl progress callback polls.
 -        }
 +        queuePublishProgress((uint64_t)view.dlnow, (uint64_t)view.dltotal, (uint32_t)view.bps);
      }
-@@ -1555,8 +1522,2 @@
+@@ -1555,8 +1522,1 @@
 -    // The loop leaves the breadcrumb up when the transfer ended on its own
 -    // while the cancel question was still there. The guard used to be
 -    // data == NULL, which is not that state: a content file or a title.tik
