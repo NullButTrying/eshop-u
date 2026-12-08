@@ -1902,17 +1902,23 @@
     CUR.state = 'canceling';
     CUR.cancelRequested = true;
     paintQueue(T('cancelling_download'));
-    api('/cancel', function (j) {
+    var cancelPath = CUR.nus ? '/nus/cancel?id=' + encodeURIComponent(CUR.nusId) : '/cancel';
+    api(cancelPath, function (j) {
       if (j && j.ok) {
         if (CUR) CUR.state = 'canceling';
         if (parseHash().view === 'queue') route();
         else paintQueue(T('cancelling_download'));
       } else {
         sound('error');
-        api('/status', function (st) {
+        var statusPath = CUR && CUR.nus ? '/nus/status?id=' + encodeURIComponent(CUR.nusId) : '/status';
+        api(statusPath, function (st) {
           if (CUR) {
             CUR.cancelRequested = false;
-            if (st) { CUR.state = st.state; CUR.got = st.got || 0; CUR.total = st.total || 0; }
+            if (st && CUR.nus) {
+              var states = ['connect', 'connect', 'connect', 'download', 'verify', 'extract', 'done', 'done', 'error', 'cancelled'];
+              CUR.state = states[st.state] || 'connect';
+              CUR.got = st.bytes_done || 0; CUR.total = st.bytes_total || 0;
+            } else if (st) { CUR.state = st.state; CUR.got = st.got || 0; CUR.total = st.total || 0; }
           }
           if (parseHash().view === 'queue') route();
           else paintQueue(T('e_not_cancellable'));
