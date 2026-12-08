@@ -62,7 +62,7 @@ queueShouldContinue(), which the existing libcurl progress callback polls.
 -    }
 -
  // Both download paths report through this. The byte count and the timestamp have
-@@ -1519,30 +1512,5 @@
+@@ -1519,29 +1512,5 @@
          // The sampler runs once a second, the frame does not: redrawing it
          // on every pump is what lets the bars glide towards the new sample
          // instead of jumping with it.
