@@ -2,12 +2,12 @@ From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 Subject: [PATCH 3/4] downloader/installer: require the real server ticket
 
 Targets NUSspli 80be5b85983d52655b6e2a1a67beb39fa38f5229.
-The embedded storefront fails if no real server ticket is returned and
-removes the legacy synthetic-ticket repair path. No entitlement bypass.
+This patch is applied after 0002. It fails if no real server ticket is
+returned and removes the legacy synthetic-ticket repair path.
 
 --- a/src/downloader.c
 +++ b/src/downloader.c
-@@ -1,2135 +1,2129 @@
+@@ -1,2134 +1,2128 @@
 -/***************************************************************************
 - * This file is part of NUSspli.                                           *
 - * Copyright (c) 2019-2020 Pokes303                                        *
@@ -48,7 +48,6 @@ removes the legacy synthetic-ticket repair path. No entitlement bypass.
 -#include <menu/utils.h>
 -#include <queue.h>
 -#include <romfs.h>
--#include <state.h>
 -#include <thread.h>
 -#include <ticket.h>
 -#include <titles.h>
@@ -241,7 +240,7 @@ removes the legacy synthetic-ticket repair path. No entitlement bypass.
 -    (void)ulnow;
 -
 -    curlProgressData *data = (curlProgressData *)rawData;
--    if(!AppRunning(false))
+-    if(!queueShouldContinue())
 -        data->error = CURLE_ABORTED_BY_CALLBACK;
 -
 -    if(data->error != CURLE_OK)
@@ -431,7 +430,7 @@ removes the legacy synthetic-ticket repair path. No entitlement bypass.
 -        // minutes. FRAMERATE frames are one second.
 -        uint32_t timeout = 10 * FRAMERATE;
 -        bool closed = false;
--        while(AppRunning(true))
+-        while(queueShouldContinue())
 -        {
 -            // The result of the query and the state of the close are two
 -            // different things, and only the second one says whether we are done.
@@ -452,14 +451,14 @@ removes the legacy synthetic-ticket repair path. No entitlement bypass.
 -
 -        // A HOME press ends the wait with the close unfinished, and that is not
 -        // an error to report.
--        if(!closed && AppRunning(true))
+-        if(!closed && queueShouldContinue())
 -        {
 -            if(ovl)
 -                uiHideOverlay(ovl);
 -
 -            if(showNetworkError(localise("Error closing network!")))
 -            {
--                if(!AppRunning(true))
+-                if(!queueShouldContinue())
 -                    return;
 -
 -                ovl = uiShowOverlay(localise("Preparing. This might take some time. Please be patient."));
@@ -481,7 +480,7 @@ removes the legacy synthetic-ticket repair path. No entitlement bypass.
 -        if(nnres.value == 0)
 -        {
 -            // Frames, see the close loop above.
--            for(uint32_t i = 10 * FRAMERATE; i && AppRunning(true); --i)
+-            for(uint32_t i = 10 * FRAMERATE; i && queueShouldContinue(); --i)
 -            {
 -                nnres = ACIsApplicationConnected(&con);
 -                if(nnres.value != 0)
@@ -510,7 +509,7 @@ removes the legacy synthetic-ticket repair path. No entitlement bypass.
 -
 -    if(showNetworkError(localise("Error connecting to network!")))
 -    {
--        if(!AppRunning(true))
+-        if(!queueShouldContinue())
 -            return;
 -
 -        ovl = uiShowOverlay(localise("Preparing. This might take some time. Please be patient."));
@@ -519,7 +518,7 @@ removes the legacy synthetic-ticket repair path. No entitlement bypass.
 -    }
 -
 -exitApp:
--    if(AppRunning(true))
+-    if(queueShouldContinue())
 -        exitToHome(false);
 -}
 -
@@ -977,7 +976,7 @@ removes the legacy synthetic-ticket repair path. No entitlement bypass.
 -
 -        updateProgress();
 -
--        if(!AppRunning(false) || cdata->error != CURLE_OK)
+-        if(!queueShouldContinue() || cdata->error != CURLE_OK)
 -        {
 -            ret = CURLE_ABORTED_BY_CALLBACK;
 -            break;
@@ -1004,7 +1003,7 @@ removes the legacy synthetic-ticket repair path. No entitlement bypass.
 -    // A cap is the only one of the three ways out of the loop that leaves the app
 -    // running, so it is the only one where waiting for the requests pays: the two
 -    // others lead to the exit, and nothing reads their bytes any more.
--    if(ret == CURLE_ABORTED_BY_CALLBACK && cdata->error == CURLE_ABORTED_BY_CALLBACK && AppRunning(false))
+-    if(ret == CURLE_ABORTED_BY_CALLBACK && cdata->error == CURLE_ABORTED_BY_CALLBACK && queueShouldContinue())
 -    {
 -        for(int round = 0; round < 200; ++round)
 -        {
@@ -1410,7 +1409,7 @@ removes the legacy synthetic-ticket repair path. No entitlement bypass.
 -    OSTick ts;
 -    size_t tmp;
 -    int frames = 1;
--    while(cdata.running && AppRunning(true))
+-    while(cdata.running && queueShouldContinue())
 -    {
 -        if(--frames == 0)
 -        {
@@ -1575,7 +1574,7 @@ removes the legacy synthetic-ticket repair path. No entitlement bypass.
 -    // scores the configuration just measured and hands over to the next one.
 -    // Whoever wins re-enters above for the rest of the file; the handle below
 -    // stays open across all of it.
--    if(ramping && phaseStop && !userCancelled && ret == CURLE_ABORTED_BY_CALLBACK && cdata.error == CURLE_ABORTED_BY_CALLBACK && AppRunning(true))
+-    if(ramping && phaseStop && !userCancelled && ret == CURLE_ABORTED_BY_CALLBACK && cdata.error == CURLE_ABORTED_BY_CALLBACK && queueShouldContinue())
 -    {
 -        uint32_t ms = (uint32_t)OSTicksToMilliseconds(OSGetTick() - phaseTick);
 -        if(ms == 0)
@@ -1668,7 +1667,7 @@ removes the legacy synthetic-ticket repair path. No entitlement bypass.
 -    else
 -        addToIOQueue(NULL, 0, 0, (FSAFileHandle)fp);
 -
--    if(!AppRunning(true))
+-    if(!queueShouldContinue())
 -        return 1;
 -
 -    if(ret != CURLE_OK)
@@ -2064,7 +2063,7 @@ removes the legacy synthetic-ticket repair path. No entitlement bypass.
 -        ++data.dcontent; // The ticket is already there, count it as done
 -    }
 -
--    if(!AppRunning(true))
+-    if(!queueShouldContinue())
 -        return false;
 -
 -    // Get .app and .h3 files
@@ -2082,7 +2081,7 @@ removes the legacy synthetic-ticket repair path. No entitlement bypass.
 -
 -    char *dupp = dup + 8;
 -    char *idpp = idp + 8;
--    for(int i = 0; i < tmd->num_contents && AppRunning(true); ++i)
+-    for(int i = 0; i < tmd->num_contents && queueShouldContinue(); ++i)
 -    {
 -        hex(tmd->contents[i].cid, 8, dup);
 -        OSBlockMove(idp, dup, 8, false);
@@ -2110,7 +2109,7 @@ removes the legacy synthetic-ticket repair path. No entitlement bypass.
 -    if(cancelOverlay != NULL)
 -        closeCancelOverlay();
 -
--    if(!AppRunning(true))
+-    if(!queueShouldContinue())
 -        return false;
 -
 -    bool ret;
@@ -2183,7 +2182,6 @@ removes the legacy synthetic-ticket repair path. No entitlement bypass.
 +#include <menu/utils.h>
 +#include <queue.h>
 +#include <romfs.h>
-+#include <state.h>
 +#include <thread.h>
 +#include <ticket.h>
 +#include <titles.h>
@@ -2376,7 +2374,7 @@ removes the legacy synthetic-ticket repair path. No entitlement bypass.
 +    (void)ulnow;
 +
 +    curlProgressData *data = (curlProgressData *)rawData;
-+    if(!AppRunning(false))
++    if(!queueShouldContinue())
 +        data->error = CURLE_ABORTED_BY_CALLBACK;
 +
 +    if(data->error != CURLE_OK)
@@ -2566,7 +2564,7 @@ removes the legacy synthetic-ticket repair path. No entitlement bypass.
 +        // minutes. FRAMERATE frames are one second.
 +        uint32_t timeout = 10 * FRAMERATE;
 +        bool closed = false;
-+        while(AppRunning(true))
++        while(queueShouldContinue())
 +        {
 +            // The result of the query and the state of the close are two
 +            // different things, and only the second one says whether we are done.
@@ -2587,14 +2585,14 @@ removes the legacy synthetic-ticket repair path. No entitlement bypass.
 +
 +        // A HOME press ends the wait with the close unfinished, and that is not
 +        // an error to report.
-+        if(!closed && AppRunning(true))
++        if(!closed && queueShouldContinue())
 +        {
 +            if(ovl)
 +                uiHideOverlay(ovl);
 +
 +            if(showNetworkError(localise("Error closing network!")))
 +            {
-+                if(!AppRunning(true))
++                if(!queueShouldContinue())
 +                    return;
 +
 +                ovl = uiShowOverlay(localise("Preparing. This might take some time. Please be patient."));
@@ -2616,7 +2614,7 @@ removes the legacy synthetic-ticket repair path. No entitlement bypass.
 +        if(nnres.value == 0)
 +        {
 +            // Frames, see the close loop above.
-+            for(uint32_t i = 10 * FRAMERATE; i && AppRunning(true); --i)
++            for(uint32_t i = 10 * FRAMERATE; i && queueShouldContinue(); --i)
 +            {
 +                nnres = ACIsApplicationConnected(&con);
 +                if(nnres.value != 0)
@@ -2645,7 +2643,7 @@ removes the legacy synthetic-ticket repair path. No entitlement bypass.
 +
 +    if(showNetworkError(localise("Error connecting to network!")))
 +    {
-+        if(!AppRunning(true))
++        if(!queueShouldContinue())
 +            return;
 +
 +        ovl = uiShowOverlay(localise("Preparing. This might take some time. Please be patient."));
@@ -2654,7 +2652,7 @@ removes the legacy synthetic-ticket repair path. No entitlement bypass.
 +    }
 +
 +exitApp:
-+    if(AppRunning(true))
++    if(queueShouldContinue())
 +        exitToHome(false);
 +}
 +
@@ -3112,7 +3110,7 @@ removes the legacy synthetic-ticket repair path. No entitlement bypass.
 +
 +        updateProgress();
 +
-+        if(!AppRunning(false) || cdata->error != CURLE_OK)
++        if(!queueShouldContinue() || cdata->error != CURLE_OK)
 +        {
 +            ret = CURLE_ABORTED_BY_CALLBACK;
 +            break;
@@ -3139,7 +3137,7 @@ removes the legacy synthetic-ticket repair path. No entitlement bypass.
 +    // A cap is the only one of the three ways out of the loop that leaves the app
 +    // running, so it is the only one where waiting for the requests pays: the two
 +    // others lead to the exit, and nothing reads their bytes any more.
-+    if(ret == CURLE_ABORTED_BY_CALLBACK && cdata->error == CURLE_ABORTED_BY_CALLBACK && AppRunning(false))
++    if(ret == CURLE_ABORTED_BY_CALLBACK && cdata->error == CURLE_ABORTED_BY_CALLBACK && queueShouldContinue())
 +    {
 +        for(int round = 0; round < 200; ++round)
 +        {
@@ -3545,7 +3543,7 @@ removes the legacy synthetic-ticket repair path. No entitlement bypass.
 +    OSTick ts;
 +    size_t tmp;
 +    int frames = 1;
-+    while(cdata.running && AppRunning(true))
++    while(cdata.running && queueShouldContinue())
 +    {
 +        if(--frames == 0)
 +        {
@@ -3710,7 +3708,7 @@ removes the legacy synthetic-ticket repair path. No entitlement bypass.
 +    // scores the configuration just measured and hands over to the next one.
 +    // Whoever wins re-enters above for the rest of the file; the handle below
 +    // stays open across all of it.
-+    if(ramping && phaseStop && !userCancelled && ret == CURLE_ABORTED_BY_CALLBACK && cdata.error == CURLE_ABORTED_BY_CALLBACK && AppRunning(true))
++    if(ramping && phaseStop && !userCancelled && ret == CURLE_ABORTED_BY_CALLBACK && cdata.error == CURLE_ABORTED_BY_CALLBACK && queueShouldContinue())
 +    {
 +        uint32_t ms = (uint32_t)OSTicksToMilliseconds(OSGetTick() - phaseTick);
 +        if(ms == 0)
@@ -3803,7 +3801,7 @@ removes the legacy synthetic-ticket repair path. No entitlement bypass.
 +    else
 +        addToIOQueue(NULL, 0, 0, (FSAFileHandle)fp);
 +
-+    if(!AppRunning(true))
++    if(!queueShouldContinue())
 +        return 1;
 +
 +    if(ret != CURLE_OK)
@@ -4193,7 +4191,7 @@ removes the legacy synthetic-ticket repair path. No entitlement bypass.
 +        ++data.dcontent; // The ticket is already there, count it as done
 +    }
 +
-+    if(!AppRunning(true))
++    if(!queueShouldContinue())
 +        return false;
 +
 +    // Get .app and .h3 files
@@ -4211,7 +4209,7 @@ removes the legacy synthetic-ticket repair path. No entitlement bypass.
 +
 +    char *dupp = dup + 8;
 +    char *idpp = idp + 8;
-+    for(int i = 0; i < tmd->num_contents && AppRunning(true); ++i)
++    for(int i = 0; i < tmd->num_contents && queueShouldContinue(); ++i)
 +    {
 +        hex(tmd->contents[i].cid, 8, dup);
 +        OSBlockMove(idp, dup, 8, false);
@@ -4239,7 +4237,7 @@ removes the legacy synthetic-ticket repair path. No entitlement bypass.
 +    if(cancelOverlay != NULL)
 +        closeCancelOverlay();
 +
-+    if(!AppRunning(true))
++    if(!queueShouldContinue())
 +        return false;
 +
 +    bool ret;
