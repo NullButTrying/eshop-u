@@ -1756,14 +1756,14 @@
           else paintQueue(T('lost'));
           return;
         }
-        var states = ['connect', 'connect', 'connect', 'download', 'verify', 'extract', 'done', 'done', 'error', 'cancelled'];
+        var states = ['connect', 'connect', 'connect', 'download', 'verify', 'extract', 'downloaded', 'done', 'error', 'cancelled'];
         CUR.state = CUR.cancelRequested && j.state !== 9 && j.state !== 8 && j.state !== 7 ? 'canceling' : (states[j.state] || 'connect');
         CUR.got = j.bytes_done || 0;
         CUR.total = j.bytes_total || 0;
         paintQueue();
         if (j.state === 7 || j.state === 6 || j.state === 8 || j.state === 9) {
           monitorOn = false;
-          finished({ state: j.state === 8 ? 'error' : (j.state === 9 ? 'cancelled' : 'done'), err: j.state === 8 ? 'engine' : '' });
+          finished({ state: j.state === 8 ? 'error' : (j.state === 9 ? 'cancelled' : (j.state === 6 ? 'downloaded' : 'done')), err: j.state === 8 ? 'engine' : '' });
           return;
         }
         setTimeout(tick, 700);
@@ -1841,16 +1841,19 @@
     var isPluginUpdate = !!(it && it.id === PLUGIN_UPDATE_ID);
     CUR = null;
     report('dl-end:' + j.state + ':' + j.file + ':' + (j.err || ''));
-    if (it && (j.state === 'done' || j.state === 'error' || j.state === 'cancelled')) {
-      var ok = j.state === 'done';
+    if (it && (j.state === 'done' || j.state === 'downloaded' || j.state === 'error' || j.state === 'cancelled')) {
+      var downloadedOnly = j.state === 'downloaded';
+      var ok = j.state === 'done' || downloadedOnly;
       var cancelled = j.state === 'cancelled';
       HIST.unshift({ id: it.id, name: it.name, ok: ok, err: ok ? '' : (cancelled ? 'cancelled' : (j.err || '')), t: new Date().getTime() });
       if (HIST.length > 30) HIST.length = 30;
       save('hist', HIST);
       if (ok) {
-        rememberDownload(it.id);
-        INST[it.id] = { how: 'store', ver: it.download.ver || '' };
-        if (!it.hb) { SVER[it.id] = it.download.ver || ''; save('sver', SVER); }
+        if (!downloadedOnly) {
+          rememberDownload(it.id);
+          INST[it.id] = { how: 'store', ver: it.download.ver || '' };
+          if (!it.hb) { SVER[it.id] = it.download.ver || ''; save('sver', SVER); }
+        }
         sound('ok');
       } else if (!cancelled) sound('error');
       if (isPluginUpdate) PLUGIN_UPDATE.state = ok ? 'downloaded' : 'available';
@@ -1858,8 +1861,8 @@
       if (v === 'queue' && !dialogOpen) route(); // show the finished state and the history
       if (v === 'queue' && !QUEUE.length && !cancelled) {
         var k = kindOf(it);
-        dialog(ok ? T('dl_ok', '<b>' + esc(it.name) + '</b>') + '<br>' + esc(T(isPluginUpdate ? 'plugin_update_restart' : (k === 'plugin' ? 'rv_plugin' : (k === 'legacy' ? 'rv_legacy' : 'rv_app'))))
-                  : esc(T('dl_fail')) + '<br>' + esc(errText(j.err)), [{ label: T('ok'), primary: true }]);
+        dialog(downloadedOnly ? '<b>' + esc(it.name) + '</b> downloaded. It has not been installed.' : (ok ? T('dl_ok', '<b>' + esc(it.name) + '</b>') + '<br>' + esc(T(isPluginUpdate ? 'plugin_update_restart' : (k === 'plugin' ? 'rv_plugin' : (k === 'legacy' ? 'rv_legacy' : 'rv_app'))))
+                  : esc(T('dl_fail')) + '<br>' + esc(errText(j.err))), [{ label: T('ok'), primary: true }]);
       }
     }
     SDFILES = null; // the SD changed: scan again when needed
@@ -1915,7 +1918,7 @@
           if (CUR) {
             CUR.cancelRequested = false;
             if (st && CUR.nus) {
-              var states = ['connect', 'connect', 'connect', 'download', 'verify', 'extract', 'done', 'done', 'error', 'cancelled'];
+              var states = ['connect', 'connect', 'connect', 'download', 'verify', 'extract', 'downloaded', 'done', 'error', 'cancelled'];
               CUR.state = states[st.state] || 'connect';
               CUR.got = st.bytes_done || 0; CUR.total = st.bytes_total || 0;
             } else if (st) { CUR.state = st.state; CUR.got = st.got || 0; CUR.total = st.total || 0; }
