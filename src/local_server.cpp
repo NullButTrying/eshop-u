@@ -42,16 +42,22 @@ static volatile bool s_closing = false; // the eShop is shutting its sockets dow
 #pragma weak eshop_nus_cancel
 #pragma weak eshop_nus_retry
 static bool s_nusReady = false;
+static volatile uint32_t s_nusCancelId = 0;
+static uint32_t s_nusInstance = 0;
 static int hexv(char ch);
 
 static void nus_host_log(void *, int level, const char *message) {
     diag("NUSspli[%d]: %s", level, message ? message : "");
 }
-static bool nus_host_cancel(void *, uint32_t) { return false; }
-static bool nus_host_applet_running(void *) { return !s_closing; }
+static bool nus_host_cancel(void *, uint32_t queue_id) {
+    return queue_id != 0 && __atomic_load_n(&s_nusCancelId, __ATOMIC_SEQ_CST) == queue_id;
+}
+static bool nus_host_applet_running(void *) {
+    return !s_closing && s_nusInstance == g_es_instance;
+}
 
 static bool nus_engine_init() {
-    if (s_nusReady) return true;
+    if (s_nusReady) return nus_host_applet_running(nullptr);
     if (!eshop_nus_init || !eshop_nus_enqueue || !eshop_nus_get_status ||
         !eshop_nus_cancel || !eshop_nus_retry) return false;
     EShopNusHost host;
@@ -59,7 +65,9 @@ static bool nus_engine_init() {
     host.log = nus_host_log;
     host.cancel_requested = nus_host_cancel;
     host.applet_running = nus_host_applet_running;
+    s_nusInstance = g_es_instance;
     s_nusReady = eshop_nus_init(&host);
+    if (!s_nusReady) s_nusInstance = 0;
     return s_nusReady;
 }
 static bool valid_title_id(const char *id) {
@@ -435,7 +443,18 @@ static void handle_nus_control(int c, const char *q, bool retry) {
         const char *e = "{\"ok\":0,\"err\":\"engine_unavailable\"}";
         reply(c, 503, "application/json", e, (int) strlen(e)); return;
     }
-    bool ok = retry ? eshop_nus_retry(id) : eshop_nus_cancel(id);
+    if (retry) {
+        __atomic_store_n(&s_nusCancelId, 0, __ATOMIC_SEQ_CST);
+        bool ok = eshop_nus_retry(id);
+        reply_json(c, ok ? "{\"ok\":1}" : "{\"ok\":0,\"err\":\"rejected\"}");
+        return;
+    }
+    __atomic_store_n(&s_nusCancelId, id, __ATOMIC_SEQ_CST);
+    bool ok = eshop_nus_cancel(id);
+    if (!ok) {
+        uint32_t expected = id;
+        __atomic_compare_exchange_n(&s_nusCancelId, &expected, 0, false, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);
+    }
     reply_json(c, ok ? "{\"ok\":1}" : "{\"ok\":0,\"err\":\"rejected\"}");
 }
 
