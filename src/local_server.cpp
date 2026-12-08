@@ -46,7 +46,7 @@ static uint32_t s_nusInstance = 0;
 static OSMutex s_nusStatusMutex;
 static EShopNusStatus s_nusStatus[32];
 static bool s_nusStatusUsed[32] = {false};
-static uint32_t s_nusStatusNext = 0;
+static uint32_t s_nusStatusNextTerminal = 0;
 static int hexv(char ch);
 
 static void nus_host_log(void *, int level, const char *message) {
@@ -80,17 +80,43 @@ static bool nus_host_applet_running(void *) {
     return !s_closing && __atomic_load_n(&s_nusInstance, __ATOMIC_SEQ_CST) ==
                          __atomic_load_n(&g_es_instance, __ATOMIC_SEQ_CST);
 }
+static bool nus_status_is_terminal(EShopNusState state) {
+    return state == ESHOP_NUS_DOWNLOADED || state == ESHOP_NUS_DONE ||
+           state == ESHOP_NUS_FAILED || state == ESHOP_NUS_CANCELLED;
+}
 static void nus_host_status(void *, const EShopNusStatus *status) {
     if (!status || !status->queue_id) return;
     OSLockMutex(&s_nusStatusMutex);
     int slot = -1;
     for (unsigned i = 0; i < 32; ++i) {
-        if (s_nusStatusUsed[i] && s_nusStatus[i].queue_id == status->queue_id) { slot = (int)i; break; }
+        if (s_nusStatusUsed[i] && s_nusStatus[i].queue_id == status->queue_id) {
+            slot = (int)i;
+            break;
+        }
     }
     if (slot < 0) {
-        slot = (int)(s_nusStatusNext++ % 32);
-        s_nusStatusUsed[slot] = true;
+        /* Prefer an unused slot; never evict a job that is still in progress. */
+        for (unsigned i = 0; i < 32; ++i) {
+            if (!s_nusStatusUsed[i]) { slot = (int)i; break; }
+        }
     }
+    if (slot < 0) {
+        /* Recycle only terminal history, rotating to spread out evictions. */
+        for (unsigned n = 0; n < 32; ++n) {
+            unsigned i = (s_nusStatusNextTerminal + n) % 32;
+            if (nus_status_is_terminal(s_nusStatus[i].state)) {
+                slot = (int)i;
+                s_nusStatusNextTerminal = (i + 1) % 32;
+                break;
+            }
+        }
+    }
+    if (slot < 0) {
+        OSUnlockMutex(&s_nusStatusMutex);
+        diag("NUSspli: status snapshot full; preserving active jobs");
+        return;
+    }
+    s_nusStatusUsed[slot] = true;
     s_nusStatus[slot] = *status;
     OSUnlockMutex(&s_nusStatusMutex);
 }

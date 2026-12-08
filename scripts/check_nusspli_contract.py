@@ -62,6 +62,10 @@ require("addToQueue(" not in local_server and "getTitleQueue(" not in local_serv
 require("host.status_changed = nus_host_status;" in local_server and
         "nus_host_status_get(id, &st)" in local_server and "eshop_nus_get_status" not in local_server,
         "HTTP status reads mutex-protected host snapshots, not the native queue/worker")
+require("nus_status_is_terminal" in local_server and
+        "never evict a job that is still in progress" in local_server and
+        "status snapshot full; preserving active jobs" in local_server,
+        "status snapshot eviction preserves active jobs and recycles terminal history only")
 
 boot_table_start = boot.find("static const BootStep bootSteps[]")
 boot_table_end = boot.find("#define NUM_BOOT_STEPS", boot_table_start)
