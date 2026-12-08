@@ -23,7 +23,7 @@ queueShouldContinue(), which the existing libcurl progress callback polls.
  static NUSspliShouldContinueFn hostShouldContinue;
  static NUSspliSetBusyFn hostSetBusy;
 +static NUSspliProgressFn hostProgress;
-@@ -51,4 +52,15 @@
+@@ -51,5 +52,16 @@
  void queueSetBusy(bool busy)
  {
      if(hostSetBusy != NULL)
