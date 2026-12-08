@@ -55,14 +55,15 @@ static bool nus_host_cancel(void *, uint32_t queue_id) {
         if (__atomic_load_n(&s_nusCancelIds[i], __ATOMIC_SEQ_CST) == queue_id) return true;
     return false;
 }
-static void nus_host_cancel_set(uint32_t queue_id) {
-    if (!queue_id) return;
+static bool nus_host_cancel_set(uint32_t queue_id) {
+    if (!queue_id) return false;
     for (unsigned i = 0; i < 16; ++i) {
         uint32_t expected = 0;
         if (__atomic_compare_exchange_n(&s_nusCancelIds[i], &expected, queue_id, false,
-                                        __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST)) return;
-        if (expected == queue_id) return;
+                                        __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST)) return true;
+        if (expected == queue_id) return true;
     }
+    return false;
 }
 static void nus_host_cancel_clear(uint32_t queue_id) {
     if (!queue_id) return;
@@ -472,7 +473,10 @@ static void handle_nus_control(int c, const char *q, bool retry) {
         reply_json(c, ok ? "{\"ok\":1}" : "{\"ok\":0,\"err\":\"rejected\"}");
         return;
     }
-    nus_host_cancel_set(id);
+    if (!nus_host_cancel_set(id)) {
+        reply_json(c, "{\"ok\":0,\"err\":\"cancel_capacity\"}");
+        return;
+    }
     bool ok = eshop_nus_cancel(id);
     if (!ok) nus_host_cancel_clear(id);
     reply_json(c, ok ? "{\"ok\":1}" : "{\"ok\":0,\"err\":\"rejected\"}");
