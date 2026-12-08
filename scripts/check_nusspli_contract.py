@@ -55,9 +55,13 @@ require("generateTik(" not in downloader and "generateTik(" not in installer,
 require("queueShouldContinue()" in queue_c and "queueShouldContinue()" in downloader,
         "host lifecycle cancellation hooks are present")
 
-steps = ["initCrypto", "runMcp", "initNotifications", "initDownloader", "initIOThread", "runConfig", "SWKBD_Init", "initQueue"]
-positions = [boot.find(step) for step in steps]
-require(all(pos >= 0 for pos in positions) and positions == sorted(positions),
+boot_table_start = boot.find("static const BootStep bootSteps[]")
+boot_table_end = boot.find("#define NUM_BOOT_STEPS", boot_table_start)
+boot_table = boot[boot_table_start:boot_table_end]
+steps = ["initCrypto", "runMcp", "sanityCheck", "initNotifications", "initDownloader", "initIOThread", "runConfig", "SWKBD_Init", "initQueue"]
+positions = [boot_table.find(step) for step in steps]
+require(boot_table_start >= 0 and boot_table_end > boot_table_start and
+        all(pos >= 0 for pos in positions) and positions == sorted(positions),
         "standalone bootstrap dependency order is known and unchanged")
 release = downloader[downloader.find("static void releaseSocketPool"):downloader.find("void deinitDownloader")]
 require("socket_lib_finish()" in release and "socket_lib_init()" in release,
