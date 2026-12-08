@@ -34,6 +34,7 @@
 volatile int g_srv_state = 0;
 static bool s_proxy = false;
 
+static volatile bool s_closing = false; // the eShop is shutting its sockets down (socket_lib_finish)
 #pragma weak eshop_nus_init
 #pragma weak eshop_nus_shutdown
 #pragma weak eshop_nus_enqueue
@@ -66,7 +67,6 @@ static bool valid_title_id(const char *id) {
     return true;
 }
 
-static volatile bool s_closing = false; // the eShop is shutting its sockets down (socket_lib_finish)
 static char s_user[nn::act::AccountIdSize + 1] = "";
 
 // ---------------------------------------------------------------------------
