@@ -1,0 +1,114 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+Subject: [PATCH 4/4] downloader: publish headless progress and remove VPAD cancel UI
+
+Targets NUSspli 80be5b85983d52655b6e2a1a67beb39fa38f5229, after patches 0001-0003.
+Progress is delivered through a host callback. Cancellation remains driven by
+queueShouldContinue(), which the existing libcurl progress callback polls.
+
+--- a/include/queue.h
++++ b/include/queue.h
+@@ -75,6 +75,9 @@
+     void setQueueHostCallbacks(NUSspliShouldContinueFn shouldContinue, NUSspliSetBusyFn setBusy);
+     bool queueShouldContinue();
+     void queueSetBusy(bool busy);
++    typedef void (*NUSspliProgressFn)(uint64_t current, uint64_t total, uint32_t bytesPerSecond);
++    void setQueueProgressCallback(NUSspliProgressFn progress);
++    void queuePublishProgress(uint64_t current, uint64_t total, uint32_t bytesPerSecond);
+ 
+     bool initQueue();
+--- a/src/queue.c
++++ b/src/queue.c
+@@ -33,8 +33,9 @@
+ 
+ static LIST *titleQueue;
+ static NUSspliShouldContinueFn hostShouldContinue;
+ static NUSspliSetBusyFn hostSetBusy;
++static NUSspliProgressFn hostProgress;
+ 
+ void setQueueHostCallbacks(NUSspliShouldContinueFn shouldContinue, NUSspliSetBusyFn setBusy)
+@@ -51,6 +52,17 @@
+     if(hostSetBusy != NULL)
+         hostSetBusy(busy);
+ }
++
++void setQueueProgressCallback(NUSspliProgressFn progress)
++{
++    hostProgress = progress;
++}
++
++void queuePublishProgress(uint64_t current, uint64_t total, uint32_t bytesPerSecond)
++{
++    if(hostProgress != NULL)
++        hostProgress(current, total, bytesPerSecond);
++}
+ 
+ bool initQueue()
+--- a/src/downloader.c
++++ b/src/downloader.c
+@@ -181,7 +181,6 @@
+ static size_t chunkWrite(const void *ptr, size_t size, size_t n, void *userdata);
+ static void initParallel(void);
+ static void deinitParallel(void);
+ 
+-static void *cancelOverlay = NULL;
+ static CURLM *multi = NULL;
+@@ -200,12 +199,6 @@
+     curl_off_t written;
+ } curlProgressData;
+ 
+-#define closeCancelOverlay()          \
+-    {                                 \
+-        uiHideOverlay(cancelOverlay); \
+-        cancelOverlay = NULL;         \
+-    }
+-
+ // Both download paths report through this. The byte count and the timestamp have
+@@ -1519,30 +1512,8 @@
+         // The sampler runs once a second, the frame does not: redrawing it
+         // on every pump is what lets the bars glide towards the new sample
+         // instead of jumping with it.
+-        uiPump(drawDownloadProgressFrame, &view);
+-
+-        if(cancelOverlay == NULL)
+-        {
+-            if(vpad.trigger & VPAD_BUTTON_B)
+-            {
+-                strcpy(toScreen, localise("Do you really want to cancel?"));
+-                strcat(toScreen, "\n\n" BUTTON_A " ");
+-                strcat(toScreen, localise("Yes"));
+-                strcat(toScreen, " || " BUTTON_B " ");
+-                strcat(toScreen, localise("No"));
+-                cancelOverlay = uiShowOverlay(toScreen);
+-            }
+-        }
+-        else
+-        {
+-            if(vpad.trigger & VPAD_BUTTON_A)
+-            {
+-                userCancelled = true;
+-                cdata.error = CURLE_ABORTED_BY_CALLBACK;
+-                closeCancelOverlay();
+-                break;
+-            }
+-            if(vpad.trigger & VPAD_BUTTON_B)
+-                closeCancelOverlay();
+-        }
++        queuePublishProgress((uint64_t)view.dlnow, (uint64_t)view.dltotal, (uint32_t)view.bps);
+     }
+@@ -1555,9 +1526,6 @@
+-    // The loop leaves the breadcrumb up when the transfer ended on its own
+-    // while the cancel question was still there. The guard used to be
+-    // data == NULL, which is not that state: a content file or a title.tik
+-    // with progress data asks the same question and outlives it the same way.
+-    if(cancelOverlay != NULL)
+-        closeCancelOverlay();
+-
+     debugPrintf("curl_easy_perform() returned: %d", ret);
+@@ -1748,3 +1716,0 @@
+-        if(data != NULL && cancelOverlay != NULL)
+-            closeCancelOverlay();
+-
+@@ -2100,3 +2065,0 @@
+-    if(cancelOverlay != NULL)
+-        closeCancelOverlay();
+-
