@@ -1664,7 +1664,7 @@
   function wupMsg(html, cancellable) {
     if (cancellable === true) {
       dialog(html, [{ label: T('cancel'), fn: function () {
-        api('/cancel', function (j) {
+        api(CUR.nus ? '/nus/cancel?id=' + encodeURIComponent(CUR.nusId) : '/cancel', function (j) {
           if (j && j.ok) wupMsg(esc(T('cancelling_download')), false);
           else wupMsg(esc(T('e_not_cancellable')), false);
         });
@@ -1724,9 +1724,63 @@
     nextFile();
   }
 
+  // NUSspli-backed titles use the native title queue, not the file/ZIP worker.
+  function startNusDownload(it) {
+    var d = it.download;
+    var q = '/nus/enqueue?title=' + encodeURIComponent(d.nus_title_id) +
+      '&version=' + encodeURIComponent(d.ver || '') +
+      '&install=1&usb=' + (d.usb ? '1' : '0');
+    $('loading').style.display = 'block';
+    api(q, function (j) {
+      $('loading').style.display = 'none';
+      if (!(j && j.ok)) {
+        sound('error');
+        dialog(esc(T('start_fail')) + '<br>' + esc(lastApiError || (j && j.err) || T('no_answer')), [{ label: T('ok'), primary: true }]);
+        return;
+      }
+      CUR = { id: it.id, state: 'connect', got: 0, total: 0, cancelRequested: false, nus: true, nusId: j.id };
+      sound('decide');
+      replaceCurrent('queue');
+      monitorNus(j.id);
+    });
+  }
+
+  function monitorNus(queueId) {
+    if (monitorOn) return;
+    monitorOn = true;
+    (function tick() {
+      api('/nus/status?id=' + encodeURIComponent(queueId), function (j) {
+        if (!j || !CUR || !CUR.nus) {
+          monitorOn = false;
+          if (CUR && CUR.nus) finished({ state: 'error', err: 'engine' });
+          else paintQueue(T('lost'));
+          return;
+        }
+        var states = ['connect', 'connect', 'connect', 'download', 'verify', 'extract', 'done', 'done', 'error', 'cancelled'];
+        CUR.state = CUR.cancelRequested && j.state !== 9 && j.state !== 8 && j.state !== 7 ? 'canceling' : (states[j.state] || 'connect');
+        CUR.got = j.bytes_done || 0;
+        CUR.total = j.bytes_total || 0;
+        paintQueue();
+        if (j.state === 7 || j.state === 6 || j.state === 8 || j.state === 9) {
+          monitorOn = false;
+          finished({ state: j.state === 8 ? 'error' : (j.state === 9 ? 'cancelled' : 'done'), err: j.state === 8 ? 'engine' : '' });
+          return;
+        }
+        setTimeout(tick, 700);
+      }, 5000);
+    })();
+  }
+
   function startDownload(id) {
     var it = byId[id];
     if (!it || !it.download) return;
+    if (it.download.nus_title_id) {
+      if (!/^[0-9a-fA-F]{16}$/.test(it.download.nus_title_id)) { sound('error'); dialog('Invalid title ID.'); return; }
+      if (!PLUG) { sound('error'); dialog(esc(T('no_plugin'))); return; }
+      if (busy()) { queueAdd(id); sound('decide'); dialog(T('queued', '<b>' + esc(it.name) + '</b>'), [{ label: T('dl_status'), fn: function () { replaceCurrent('queue'); } }, { label: T('ok'), primary: true, fn: function () { back(); } }]); return; }
+      startNusDownload(it);
+      return;
+    }
     if (it.download.dest === 'wup') {
       if (!PLUG) { sound('error'); dialog(esc(T('no_plugin'))); return; }
       if (busy()) { sound('error'); dialog(esc(T('wup_busy'))); return; }
@@ -1817,6 +1871,7 @@
     if (!QUEUE.length || busy()) return;
     var it = byId[QUEUE.shift()];
     if (!it) { next(); return; }
+    if (it.download && it.download.nus_title_id) { startNusDownload(it); return; }
     begin(it, function (j) {
       if (!(j && j.ok)) {
         HIST.unshift({ id: it.id, name: it.name, ok: false, err: j ? j.err : 'plugin', t: new Date().getTime() });
