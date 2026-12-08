@@ -2041,9 +2041,9 @@ static int open_proxy_ports(bool enable, int onlyPort) {
 int local_server_open_proxy(bool enable) { return open_proxy_ports(enable, 0); }
 
 void local_server_start() {
-    nus_engine_init();
     OSInitMutex(&s_apiMutex);
     OSInitMutex(&s_upMutex);
+    nus_engine_init();
     s_upOk = s_glOk = s_hbOk = false; // the network may have changed since the last launch
     s_proxied = 0;
     socket_lib_init(); // already done by the applet; harmless
