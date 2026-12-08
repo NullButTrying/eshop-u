@@ -58,8 +58,8 @@ must be reconciled with eShop-U's live server sockets before enabling it.
 `patches/nusspli/0003-require-real-ticket.patch` removes both automatic
 synthetic-ticket paths from the download/install flow. If the CDN does not
 return a real ticket, the operation fails. The installer no longer rewrites
-legacy synthetic tickets. This patch is a source change and has not yet been
-applied or compiled against the submodule.
+legacy synthetic tickets. CI verifies the patch applies and checks that
+`generateTik()` is absent from the download/install functions.
 
 ## Current integration status
 

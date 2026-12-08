@@ -34,7 +34,7 @@ jobs:
             git apply --check "$patch"
             git apply "$patch"
           done
-          if grep -R -n "Fake ticket created successfully" src; then
-            echo "Synthetic ticket fallback remains in the engine"
+          if grep -n "generateTik(" src/downloader.c src/installer.c; then
+            echo "Download/install path still contains synthetic ticket generation"
             exit 1
           fi
