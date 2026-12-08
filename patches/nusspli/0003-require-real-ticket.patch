@@ -32,7 +32,7 @@ only ticket accepted by this path.
                  fp = openFile(installDir, "w", tikBuf->size);
 --- a/src/installer.c
 +++ b/src/installer.c
-@@ -177,47 +177,0 @@
+@@ -177,47 +176,0 @@
 -    // Fix tickets of broken NUSspli versions
 -    if(isDLC(tmd2->tid))
 -    {
