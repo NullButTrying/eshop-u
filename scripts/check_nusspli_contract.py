@@ -37,11 +37,13 @@ require("getTitleEntryByTid(uint64_t tid)" in titles_h and
 require("static bool pdFetchTmd()" in pd and
         "verifyTmd(pdTmd, pdRambuf->size) != TMD_STATE_GOOD" in pd,
         "online metadata path verifies the downloaded TMD")
+require("pdTmd->tid != pdEntry->tid" in pd,
+        "metadata title ID must match the requested title ID")
 require("titleInfo->tmd = (TMD *)rambuf->buf;" in pd and
         "titleInfo->rambuf = rambuf;" in pd and
         "ret = addToQueue(titleInfo);" in pd,
         "queue item retains the TMD buffer owner")
-require(re.search(r"if\s*\(ret\s*==\s*1\)\s*return true;", pd) is not None and
+require(re.search(r"if\\s*\\(ret\\s*==\\s*1\\)\\s*return true;", pd) is not None and
         "ret == 2 || ret == 3" in pd,
         "queue insertion and duplicate return codes have distinct ownership paths")
 require("typedef struct" in queue_h and "int addToQueue(TitleData *data);" in queue_h,

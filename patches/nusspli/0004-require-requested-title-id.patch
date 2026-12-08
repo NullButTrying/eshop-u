@@ -1,0 +1,13 @@
+diff --git a/src/menu/predownloadMenu.c b/src/menu/predownloadMenu.c
+index 0000000..0000000 100644
+--- a/src/menu/predownloadMenu.c
++++ b/src/menu/predownloadMenu.c
+@@ -467,7 +467,8 @@ static bool pdFetchTmd()
+ 
+     pdTmd = (TMD *)pdRambuf->buf;
+-    if(verifyTmd(pdTmd, pdRambuf->size) != TMD_STATE_GOOD)
++    if(verifyTmd(pdTmd, pdRambuf->size) != TMD_STATE_GOOD ||
++       pdTmd->tid != pdEntry->tid)
+     {
+         freeRamBuf(pdRambuf);
+         pdRambuf = NULL;
