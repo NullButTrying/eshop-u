@@ -30,6 +30,7 @@ queue_c = read("src/queue.c")
 downloader = read("src/downloader.c")
 installer = read("src/installer.c")
 boot = read("src/menu/bootScreen.c")
+local_server = (ROOT / "src" / "local_server.cpp").read_text(encoding="utf-8", errors="replace")
 
 require("getTitleEntryByTid(uint64_t tid)" in titles_h and
         "const TitleEntry *getTitleEntryByTid(uint64_t tid)" in titles_c,
@@ -54,6 +55,10 @@ require("generateTik(" not in downloader and "generateTik(" not in installer,
         "synthetic ticket generation is absent from download/install sources")
 require("queueShouldContinue()" in queue_c and "queueShouldContinue()" in downloader,
         "host lifecycle cancellation hooks are present")
+require("engine_unavailable" in local_server and "#pragma weak eshop_nus_init" in local_server,
+        "storefront download routes fail closed while the native engine is absent")
+require("addToQueue(" not in local_server and "getTitleQueue(" not in local_server,
+        "HTTP server never mutates or reads the upstream queue directly")
 
 boot_table_start = boot.find("static const BootStep bootSteps[]")
 boot_table_end = boot.find("#define NUM_BOOT_STEPS", boot_table_start)
