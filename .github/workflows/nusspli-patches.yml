@@ -1,0 +1,40 @@
+name: NUSspli patch validation
+
+on:
+  push:
+    branches:
+      - dev/nusspli-test
+    paths:
+      - "patches/nusspli/**"
+      - ".gitmodules"
+      - ".github/workflows/nusspli-patches.yml"
+  workflow_dispatch:
+
+jobs:
+  patch-check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout with pinned NUSspli submodule
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Verify pinned upstream revision
+        shell: bash
+        run: |
+          expected="80be5b85983d52655b6e2a1a67beb39fa38f5229"
+          actual="$(git -C third_party/NUSspli rev-parse HEAD)"
+          test "$actual" = "$expected"
+      - name: Apply-check maintained patches in order
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd third_party/NUSspli
+          for patch in ../../patches/nusspli/000*.patch; do
+            echo "Checking $patch"
+            git apply --check "$patch"
+            git apply "$patch"
+          done
+          if grep -R -n "Fake ticket created successfully" src; then
+            echo "Synthetic ticket fallback remains in the engine"
+            exit 1
+          fi
