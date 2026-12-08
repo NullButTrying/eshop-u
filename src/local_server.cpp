@@ -38,12 +38,15 @@ static volatile bool s_closing = false; // the eShop is shutting its sockets dow
 #pragma weak eshop_nus_init
 #pragma weak eshop_nus_shutdown
 #pragma weak eshop_nus_enqueue
-#pragma weak eshop_nus_get_status
 #pragma weak eshop_nus_cancel
 #pragma weak eshop_nus_retry
 static bool s_nusReady = false;
 static volatile uint32_t s_nusCancelIds[16] = {0};
 static uint32_t s_nusInstance = 0;
+static OSMutex s_nusStatusMutex;
+static EShopNusStatus s_nusStatus[32];
+static bool s_nusStatusUsed[32] = {false};
+static uint32_t s_nusStatusNext = 0;
 static int hexv(char ch);
 
 static void nus_host_log(void *, int level, const char *message) {
@@ -77,16 +80,45 @@ static bool nus_host_applet_running(void *) {
     return !s_closing && __atomic_load_n(&s_nusInstance, __ATOMIC_SEQ_CST) ==
                          __atomic_load_n(&g_es_instance, __ATOMIC_SEQ_CST);
 }
+static void nus_host_status(void *, const EShopNusStatus *status) {
+    if (!status || !status->queue_id) return;
+    OSLockMutex(&s_nusStatusMutex);
+    int slot = -1;
+    for (unsigned i = 0; i < 32; ++i) {
+        if (s_nusStatusUsed[i] && s_nusStatus[i].queue_id == status->queue_id) { slot = (int)i; break; }
+    }
+    if (slot < 0) {
+        slot = (int)(s_nusStatusNext++ % 32);
+        s_nusStatusUsed[slot] = true;
+    }
+    s_nusStatus[slot] = *status;
+    OSUnlockMutex(&s_nusStatusMutex);
+}
+static bool nus_host_status_get(uint32_t queue_id, EShopNusStatus *out) {
+    if (!queue_id || !out) return false;
+    bool found = false;
+    OSLockMutex(&s_nusStatusMutex);
+    for (unsigned i = 0; i < 32; ++i) {
+        if (s_nusStatusUsed[i] && s_nusStatus[i].queue_id == queue_id) {
+            *out = s_nusStatus[i];
+            found = true;
+            break;
+        }
+    }
+    OSUnlockMutex(&s_nusStatusMutex);
+    return found;
+}
 
 static bool nus_engine_init() {
     if (s_nusReady) return nus_host_applet_running(nullptr);
-    if (!eshop_nus_init || !eshop_nus_enqueue || !eshop_nus_get_status ||
+    if (!eshop_nus_init || !eshop_nus_enqueue ||
         !eshop_nus_cancel || !eshop_nus_retry) return false;
     EShopNusHost host;
     memset(&host, 0, sizeof(host));
     host.log = nus_host_log;
     host.cancel_requested = nus_host_cancel;
     host.applet_running = nus_host_applet_running;
+    host.status_changed = nus_host_status;
     __atomic_store_n(&s_nusInstance, __atomic_load_n(&g_es_instance, __ATOMIC_SEQ_CST), __ATOMIC_SEQ_CST);
     s_nusReady = eshop_nus_init(&host);
     if (!s_nusReady) __atomic_store_n(&s_nusInstance, 0, __ATOMIC_SEQ_CST);
@@ -449,7 +481,7 @@ static void handle_nus_status(int c, const char *q) {
         reply(c, 503, "application/json", e, (int) strlen(e)); return;
     }
     EShopNusStatus st; memset(&st, 0, sizeof(st));
-    if (!eshop_nus_get_status(id, &st)) { reply_json(c, "{\"ok\":0,\"err\":\"not_found\"}"); return; }
+    if (!nus_host_status_get(id, &st)) { reply_json(c, "{\"ok\":0,\"err\":\"not_found\"}"); return; }
     if (st.state == ESHOP_NUS_DONE || st.state == ESHOP_NUS_FAILED || st.state == ESHOP_NUS_CANCELLED)
         nus_host_cancel_clear(id);
     char out[320];
@@ -2086,6 +2118,7 @@ int local_server_open_proxy(bool enable) { return open_proxy_ports(enable, 0); }
 
 void local_server_start() {
     OSInitMutex(&s_apiMutex);
+    OSInitMutex(&s_nusStatusMutex);
     OSInitMutex(&s_upMutex);
     nus_engine_init();
     s_upOk = s_glOk = s_hbOk = false; // the network may have changed since the last launch

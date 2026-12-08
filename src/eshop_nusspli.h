@@ -55,9 +55,18 @@ typedef struct {
     void (*log)(void *user, int level, const char *message);
     bool (*cancel_requested)(void *user, uint32_t queue_id);
     bool (*applet_running)(void *user);
+    /* Called by the engine worker whenever a queue item's public status changes.
+       The callback must not block on network I/O or call back into the engine. */
+    void (*status_changed)(void *user, const EShopNusStatus *status);
 } EShopNusHost;
 
 /*
+ * Engine entry points are command-mailbox operations: enqueue/cancel/retry must
+ * validate and copy arguments, then return without fetching metadata, downloading,
+ * installing, or touching NUSspli's global TitleData list on the HTTP thread.
+ * The single engine worker owns all native queue operations. Status is published
+ * through host.status_changed into eShop-U-owned snapshots.
+ *
  * These functions are the target adapter ABI. They must not be called until
  * the NUSspli engine extraction is implemented and linked.
  *
@@ -70,7 +79,6 @@ bool eshop_nus_init(const EShopNusHost *host);
 void eshop_nus_shutdown(void);
 int eshop_nus_enqueue(const char *title_id, const char *version,
                       bool install_after_download, bool use_usb);
-bool eshop_nus_get_status(uint32_t queue_id, EShopNusStatus *out);
 bool eshop_nus_cancel(uint32_t queue_id);
 bool eshop_nus_retry(uint32_t queue_id);
 

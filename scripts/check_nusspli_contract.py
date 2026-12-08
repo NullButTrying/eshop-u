@@ -59,6 +59,9 @@ require("engine_unavailable" in local_server and "#pragma weak eshop_nus_init" i
         "storefront download routes fail closed while the native engine is absent")
 require("addToQueue(" not in local_server and "getTitleQueue(" not in local_server,
         "HTTP server never mutates or reads the upstream queue directly")
+require("host.status_changed = nus_host_status;" in local_server and
+        "nus_host_status_get(id, &st)" in local_server and "eshop_nus_get_status" not in local_server,
+        "HTTP status reads mutex-protected host snapshots, not the native queue/worker")
 
 boot_table_start = boot.find("static const BootStep bootSteps[]")
 boot_table_end = boot.find("#define NUM_BOOT_STEPS", boot_table_start)
