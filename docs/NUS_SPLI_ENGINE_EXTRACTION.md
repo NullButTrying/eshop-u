@@ -1,7 +1,6 @@
 # NUSspli engine extraction — eShop-U host adaptation
 
-Status: host ABI exists; first headless extraction patch prepared. The engine is
-not yet compiled or linked into eShop-U.
+Status: storefront HTTP/UI bridge committed; native engine extraction is still in progress. The engine is not yet compiled or linked into eShop-U.
 
 ## Product decision
 
@@ -19,24 +18,13 @@ upstream submodule is advanced, rebase and verify each patch before applying it.
 
 ## Extraction phases
 
-1. **Headless I/O boundary** — remove UI rendering and UI error-dialog calls
-   from NUSspli's asynchronous I/O queue. Publish the native FSA error for the
-   host to report. This is patch 0001.
-2. **Host lifecycle** — replace standalone app-state, config persistence,
-   shutdown and applet handling dependencies with callbacks supplied by
-   eShop-U.
-3. **Download engine** — retain NUSspli's networking, certificate handling,
-   content transfer and integrity verification; route progress and cancellation
-   to the host.
-4. **Installer and queue** — retain native installation checks and queue
-   semantics; expose stable queue IDs and status snapshots to eShop-U.
-5. **Local HTTP bridge** — add validated enqueue/status/cancel/retry endpoints
-   to the plugin's existing local server.
-6. **Storefront integration** — connect existing product actions and queue
-   surfaces to those endpoints; no new NUSspli navigation section.
-7. **Build and device verification** — compile with devkitPro and test queue,
-   SD/USB, cancellation, retry, corrupt content, install failure and applet
-   close/reopen on Wii U.
+1. **Headless I/O boundary** — patch 0001 removes direct I/O-thread UI calls (draft; not applied or built).
+2. **Host lifecycle** — patch 0002 adds queue continuation/busy callbacks (draft; not applied or built).
+3. **Ticket policy** — patch 0003 makes missing real tickets a hard failure and removes the legacy synthetic-ticket repair path.
+4. **Download/installer extraction** — still required: route downloader progress/errors/cancellation through the host and isolate MCP installation progress from the standalone UI.
+5. **Runtime ownership** — still required: reconcile NUSspli's socket-pool lifecycle with eShop-U's already-running local HTTP server, and initialise FSA/MCP/network resources without launching SDL or the NUSspli menu.
+6. **Build integration** — still required: select and compile the engine source/dependency set, link libcurl/nghttp2/jansson as needed, and avoid NUSspli's standalone main/menu/SDL sources.
+7. **Build and device verification** — compile with devkitPro and test queue, SD/USB, cancellation, retry, missing ticket, corrupt content, install failure and applet close/reopen on Wii U.
 
 ## Current patch
 
@@ -47,8 +35,12 @@ adapter can map FSA failures into its status/error channel. Config persistence
 is intentionally removed from this low-level worker shutdown; the host
 lifecycle must own persistence.
 
-The patch is a source adaptation only. It has not yet been applied to the
+These patches are source adaptations only. They have not yet been applied to the
 submodule in a build, and the NUSspli engine is not linked.
+
+`0002` is not a complete host conversion: downloader and installer still call
+standalone UI functions, and the NUSspli downloader's socket-pool setup/teardown
+must be reconciled with eShop-U's live server sockets before enabling it.
 
 ## Safety and correctness invariants
 
@@ -60,3 +52,20 @@ submodule in a build, and the NUSspli engine is not linked.
   user is not authorised to obtain.
 - Validate title IDs, versions, queue IDs, paths and request sizes at the
   host boundary.
+
+## Ticket policy patch
+
+`patches/nusspli/0003-require-real-ticket.patch` removes both automatic
+synthetic-ticket paths from the download/install flow. If the CDN does not
+return a real ticket, the operation fails. The installer no longer rewrites
+legacy synthetic tickets. This patch is a source change and has not yet been
+applied or compiled against the submodule.
+
+## Current integration status
+
+The eShop-U server exposes `/nus/enqueue`, `/nus/status`, `/nus/cancel` and
+`/nus/retry`; the storefront has a NUS-specific queue/progress path activated
+by catalog entries with a `download.nus_title_id` field. These routes currently
+return `engine_unavailable` because no engine implementation is linked. The
+current catalog does not yet include NUS title IDs, so no existing catalogue
+entry starts a NUSspli download.
