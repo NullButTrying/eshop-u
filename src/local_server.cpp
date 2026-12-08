@@ -42,6 +42,7 @@ static volatile bool s_closing = false; // the eShop is shutting its sockets dow
 #pragma weak eshop_nus_cancel
 #pragma weak eshop_nus_retry
 static bool s_nusReady = false;
+static int hexv(char ch);
 
 static void nus_host_log(void *, int level, const char *message) {
     diag("NUSspli[%d]: %s", level, message ? message : "");
