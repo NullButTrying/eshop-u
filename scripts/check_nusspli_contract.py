@@ -1,0 +1,55 @@
+#!/usr/bin/env python3
+"""Static contract checks for the pinned, patched NUSspli headless extraction.
+
+This is deliberately not a compiler or runtime test. It guards the exact
+upstream seams the eShop-U adapter is being built around.
+"""
+from pathlib import Path
+import re
+import sys
+
+ROOT = Path(__file__).resolve().parents[1]
+NUS = ROOT / "third_party" / "NUSspli"
+
+def read(path: str) -> str:
+    p = NUS / path
+    if not p.is_file():
+        raise SystemExit(f"FAIL: missing upstream source: {path}")
+    return p.read_text(encoding="utf-8", errors="replace")
+
+def require(condition: bool, message: str) -> None:
+    if not condition:
+        raise SystemExit(f"FAIL: {message}")
+    print(f"PASS: {message}")
+
+titles_h = read("include/titles.h")
+titles_c = read("src/titles.c")
+pd = read("src/menu/predownloadMenu.c")
+queue_h = read("include/queue.h")
+queue_c = read("src/queue.c")
+downloader = read("src/downloader.c")
+installer = read("src/installer.c")
+
+require("getTitleEntryByTid(uint64_t tid)" in titles_h and
+        "const TitleEntry *getTitleEntryByTid(uint64_t tid)" in titles_c,
+        "native title database lookup is exposed")
+require("static bool pdFetchTmd()" in pd and
+        "verifyTmd(pdTmd, pdRambuf->size) != TMD_STATE_GOOD" in pd,
+        "online metadata path verifies the downloaded TMD")
+require("titleInfo->tmd = (TMD *)rambuf->buf;" in pd and
+        "titleInfo->rambuf = rambuf;" in pd and
+        "ret = addToQueue(titleInfo);" in pd,
+        "queue item retains the TMD buffer owner")
+require(re.search(r"if\s*\(ret\s*==\s*1\)\s*return true;", pd) is not None and
+        "ret == 2 || ret == 3" in pd,
+        "queue insertion and duplicate return codes have distinct ownership paths")
+require("typedef struct" in queue_h and "int addToQueue(TitleData *data);" in queue_h,
+        "native queue API accepts TitleData")
+require("bool proccessQueue()" in queue_c and "downloadTitle(" in queue_c,
+        "native queue worker uses the real downloader")
+require("generateTik(" not in downloader and "generateTik(" not in installer,
+        "synthetic ticket generation is absent from download/install sources")
+require("queueShouldContinue()" in queue_c and "queueShouldContinue()" in downloader,
+        "host lifecycle cancellation hooks are present")
+
+print("NUSspli source contract checks passed (static checks only; no build or device test).")

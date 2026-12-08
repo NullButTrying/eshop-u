@@ -6,6 +6,7 @@ on:
       - dev/nusspli-test
     paths:
       - "patches/nusspli/**"
+      - "scripts/check_nusspli_contract.py"
       - ".gitmodules"
       - ".github/workflows/nusspli-patches.yml"
   workflow_dispatch:
@@ -34,7 +35,5 @@ jobs:
             git apply --check "$patch"
             git apply "$patch"
           done
-          if grep -n "generateTik(" src/downloader.c src/installer.c; then
-            echo "Download/install path still contains synthetic ticket generation"
-            exit 1
-          fi
+          cd ../..
+          python3 scripts/check_nusspli_contract.py
