@@ -29,6 +29,7 @@ queue_h = read("include/queue.h")
 queue_c = read("src/queue.c")
 downloader = read("src/downloader.c")
 installer = read("src/installer.c")
+boot = read("src/menu/bootScreen.c")
 
 require("getTitleEntryByTid(uint64_t tid)" in titles_h and
         "const TitleEntry *getTitleEntryByTid(uint64_t tid)" in titles_c,
@@ -51,5 +52,13 @@ require("generateTik(" not in downloader and "generateTik(" not in installer,
         "synthetic ticket generation is absent from download/install sources")
 require("queueShouldContinue()" in queue_c and "queueShouldContinue()" in downloader,
         "host lifecycle cancellation hooks are present")
+
+steps = ["initCrypto", "runMcp", "initNotifications", "initDownloader", "initIOThread", "runConfig", "SWKBD_Init", "initQueue"]
+positions = [boot.find(step) for step in steps]
+require(all(pos >= 0 for pos in positions) and positions == sorted(positions),
+        "standalone bootstrap dependency order is known and unchanged")
+release = downloader[downloader.find("static void releaseSocketPool"):downloader.find("void deinitDownloader")]
+require("socket_lib_finish()" in release and "socket_lib_init()" in release,
+        "downloader owns a global socket-library reset that the host must coordinate")
 
 print("NUSspli source contract checks passed (static checks only; no build or device test).")
