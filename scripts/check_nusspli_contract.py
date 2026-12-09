@@ -29,6 +29,8 @@ queue_h = read("include/queue.h")
 queue_c = read("src/queue.c")
 downloader = read("src/downloader.c")
 installer = read("src/installer.c")
+utils_h = read("include/utils.h")
+utils_c = read("src/utils.c")
 boot = read("src/menu/bootScreen.c")
 local_server = (ROOT / "src" / "local_server.cpp").read_text(encoding="utf-8", errors="replace")
 
@@ -53,6 +55,14 @@ require("bool proccessQueue()" in queue_c and "downloadTitle(" in queue_c,
         "native queue worker uses the real downloader")
 require("generateTik(" not in downloader and "generateTik(" not in installer,
         "synthetic ticket generation is absent from download/install sources")
+require("setMcpHostCallbacks" in utils_h and "setMcpHostQueueId" in utils_h,
+        "MCP installer exposes host progress/cancellation callback ABI")
+require("mcpHostProgress(mcpHostQueueId, progress.sizeProgress, progress.sizeTotal)" in utils_c and
+        "mcpHostCancel(mcpHostQueueId)" in utils_c and
+        "MCP_InstallTitleAbort(mcpHandle)" in utils_c and
+        "if(!mcpHostMode)" in utils_c and "setMcpHostQueueId(title->hostQueueId)" in queue_c and
+        "setMcpHostQueueId(0)" in queue_c,
+        "MCP installer publishes real progress, polls cancellation, and suppresses standalone UI")
 require("queueShouldContinue()" in queue_c and "queueShouldContinue()" in downloader,
         "host lifecycle cancellation hooks are present")
 require("enableApd(" not in queue_c and queue_c.count("queueSetBusy(false)") >= 2,
