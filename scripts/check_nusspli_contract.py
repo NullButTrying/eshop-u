@@ -115,5 +115,11 @@ require(boot_table_start >= 0 and boot_table_end > boot_table_start and
 release = downloader[downloader.find("static void releaseSocketPool"):downloader.find("void deinitDownloader")]
 require("socket_lib_finish()" in release and "socket_lib_init()" in release,
         "downloader owns a global socket-library reset that the host must coordinate")
+reset_start = downloader.find("static bool resetNetwork()")
+reset_deinit = downloader.find("deinitDownloader();", reset_start)
+reset_guard = downloader.find("if(queueIsHeadless())", reset_start)
+require(reset_start >= 0 and reset_guard >= 0 and reset_deinit > reset_guard and
+        "return false;" in downloader[reset_guard:reset_deinit],
+        "headless network recovery refuses process-wide socket reset until host coordination exists")
 
 print("NUSspli source contract checks passed (static checks only; no build or device test).")

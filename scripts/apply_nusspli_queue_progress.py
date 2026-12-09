@@ -283,6 +283,16 @@ replace_once("src/downloader.c",
 "network reset reports success to the queue worker")
 replace_once("src/downloader.c",
 """    void *ovl = uiShowOverlay(localise("Preparing. This might take some time. Please be patient."));""",
+"""    if(queueIsHeadless())
+    {
+        queueReportError("Automatic network recovery is disabled until the host can safely coordinate the shared socket library.");
+        return false;
+    }
+
+    void *ovl = uiShowOverlay(localise("Preparing. This might take some time. Please be patient."));""",
+"headless network recovery fails closed until shared socket ownership is coordinated")
+replace_once("src/downloader.c",
+"""    void *ovl = uiShowOverlay(localise("Preparing. This might take some time. Please be patient."));""",
 """    void *ovl = queueIsHeadless() ? NULL : uiShowOverlay(localise("Preparing. This might take some time. Please be patient."));""",
 "network recovery overlay is optional in host mode")
 replace_all("src/downloader.c",
