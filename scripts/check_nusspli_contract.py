@@ -125,4 +125,8 @@ require(reset_start >= 0 and reset_guard >= 0 and reset_deinit > reset_guard and
         "return false;" in downloader[reset_guard:reset_deinit],
         "headless network recovery refuses process-wide socket reset until host coordination exists")
 
+require("#include <menu/utils.h>" not in queue_c and "queuePrettyDir(title->folderName)" in queue_c and
+        "static const char *queuePrettyDir(const char *dir)" in queue_c,
+        "queue core formats install paths without linking standalone menu helpers")
+
 print("NUSspli source contract checks passed (static checks only; no build or device test).")

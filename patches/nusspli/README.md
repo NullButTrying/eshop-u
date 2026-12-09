@@ -15,3 +15,11 @@ pinned upstream source changes.
 - `scripts/apply_nusspli_installer_progress.py`: expose MCP install byte progress and cancellation, bind the active storefront queue ID around the native install call, and suppress MCP's standalone progress/cancel UI in host mode.
 
 Remaining blockers: wire the adapter's `cancel_requested` and `progress_changed` callbacks to `setQueueCancelCallback` / `setQueueProgressCallback`; remove the remaining downloader UI calls in network-recovery and error paths; register the engine adapter's queue progress/cancel callbacks (the queue now forwards them to MCP); serialize native queue ownership; coordinate global socket resets (headless recovery is now fail-closed until this is implemented); and complete a devkitPro compile/link plus device test. These are source adaptations, not a compiled or tested Wii U engine. Keep storefront download endpoints fail-closed until those blockers are resolved.
+
+
+### Queue-core UI isolation
+
+The maintained source adaptations also replace the queue's final `menu/utils.h`
+path-formatting dependency with a small queue-local formatter. This keeps the
+native queue processor independent of the standalone menu helper library. It
+does not by itself provide the host worker or make storefront downloads active.
