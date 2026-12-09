@@ -91,10 +91,8 @@ replace_once("src/utils.c",
         {""",
 "standalone MCP cancel overlay is disabled in host mode")
 replace_once("src/queue.c",
+"""#include <queue.h>""",
 """#include <queue.h>
-#include <state.h>""",
-"""#include <queue.h>
-#include <state.h>
 #include <utils.h>""",
 "queue worker imports MCP host context")
 replace_once("src/queue.c",
