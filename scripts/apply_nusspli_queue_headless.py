@@ -6,6 +6,12 @@ ROOT = Path(__file__).resolve().parents[1]
 QUEUE = ROOT / "third_party" / "NUSspli" / "src" / "queue.c"
 
 source = QUEUE.read_text(encoding="utf-8")
+stdio_include = "#include <stdio.h>\n"
+string_include = "#include <string.h>\n"
+if source.count(string_include) != 1:
+    raise SystemExit("FAIL: expected exactly one string.h include in queue.c")
+source = source.replace(string_include, string_include + stdio_include, 1)
+
 old_include = "#include <menu/utils.h>\n"
 if source.count(old_include) != 1:
     raise SystemExit("FAIL: expected exactly one standalone menu-utils include in queue.c")
