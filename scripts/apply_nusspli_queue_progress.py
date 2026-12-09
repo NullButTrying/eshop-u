@@ -178,4 +178,85 @@ replace_once("src/downloader.c",
     debugPrintf("curl_easy_perform() returned: %d", ret);""",
 "headless downloader does not touch standalone overlays")
 
-print("NUSspli progress and headless cancellation seams applied (source transformation only; no Wii U build).")
+print("NUSspli progress, cancellation, and headless error seams applied (source transformation only; no Wii U build).")
+
+replace_once("include/queue.h",
+"""    bool queueIsHeadless();""",
+"""    bool queueIsHeadless();
+    typedef void (*NUSspliLogFn)(int level, const char *message);
+    void setQueueLogCallback(NUSspliLogFn callback);
+    void queueReportError(const char *message);
+    ErrorOptions queueShowErrorDialog(const char *message, ErrorOptions options);
+    void queueShowErrorFrame(const char *message);""",
+"headless error reporting ABI")
+replace_once("src/queue.c",
+"""static NUSspliCancelRequestedFn hostCancelRequested;
+static NUSspliShouldContinueFn hostShouldContinue;""",
+"""static NUSspliCancelRequestedFn hostCancelRequested;
+static NUSspliLogFn hostLog;
+static NUSspliShouldContinueFn hostShouldContinue;""",
+"queue worker owns host log callback")
+replace_once("src/queue.c",
+"""bool queueIsHeadless()
+{
+    return hostShouldContinue != NULL;
+}""",
+"""bool queueIsHeadless()
+{
+    return hostShouldContinue != NULL;
+}
+void setQueueLogCallback(NUSspliLogFn callback)
+{
+    hostLog = callback;
+}
+void queueReportError(const char *message)
+{
+    if(hostLog != NULL && message != NULL)
+        hostLog(3, message);
+}
+ErrorOptions queueShowErrorDialog(const char *message, ErrorOptions options)
+{
+    if(queueIsHeadless())
+    {
+        queueReportError(message);
+        return (ErrorOptions)0;
+    }
+    return showErrorDialog(message, options);
+}
+void queueShowErrorFrame(const char *message)
+{
+    if(queueIsHeadless())
+        queueReportError(message);
+    else
+        showErrorFrame(message);
+}""",
+"headless error UI is redirected to host logging")
+
+import re
+pat = r"(?m)^(\\s*)addToScreenLog\\((.*)\\);$"
+script, count = re.subn(pat, r"\\1if(!queueIsHeadless()) addToScreenLog(\\2);", script)
+if count < 8:
+    raise SystemExit(f"expected multiple addToScreenLog calls, got {count}")
+
+replace_once("src/downloader.c",
+"""                if(!rambuf)
+                    checkForQueueErrors();""",
+"""                if(!rambuf && !queueIsHeadless())
+                    checkForQueueErrors();""",
+"standalone queue error overlay is skipped in headless mode")
+replace_once("src/downloader.c",
+"""if(showErrorDialog(toScreen, B_RETURN | Y_RETRY) & Y_RETRY)""",
+"""if(queueShowErrorDialog(toScreen, B_RETURN | Y_RETRY) & Y_RETRY)""",
+"HTTP error dialog is host-reported in headless mode")
+replace_once("src/downloader.c",
+"""showErrorFrame(translateFSErr(err));""",
+"""queueShowErrorFrame(translateFSErr(err));""",
+"filesystem error frame is host-reported in headless mode")
+replace_once("src/downloader.c",
+"""showErrorFrame("Can't save title.tmd file!");""",
+"""queueShowErrorFrame("Can't save title.tmd file!");""",
+"TMD write error is host-reported in headless mode")
+replace_once("src/downloader.c",
+"""showErrorFrame("Can't save title.tik file!");""",
+"""queueShowErrorFrame("Can't save title.tik file!");""",
+"ticket write error is host-reported in headless mode")

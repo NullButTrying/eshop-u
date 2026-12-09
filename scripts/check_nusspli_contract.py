@@ -62,8 +62,10 @@ require("hostQueueId" in queue_h and "titleDownloaded" in queue_h and "titleTota
 require("setQueueProgressCallback" in queue_h and "queuePublishProgress" in queue_c,
         "native queue exposes a host-owned progress callback")
 require("setQueueCancelCallback" in queue_h and "queueCancelRequested" in downloader and
-        "if(!queueIsHeadless())" in downloader and "queueIsHeadless()" in queue_c,
-        "headless downloader uses host cancellation without invoking standalone frame/input UI")
+        "if(!queueIsHeadless())" in downloader and "queueIsHeadless()" in queue_c and
+        "queueShowErrorDialog" in downloader and "queueShowErrorFrame" in downloader and
+        "setQueueLogCallback" in queue_h,
+        "headless downloader uses host cancellation and host logging instead of standalone UI")
 require("queueData.hostQueueId = title->hostQueueId" in queue_c and
         "queueData.titleTotal" in queue_c,
         "queue worker propagates ID and computes per-title transfer size")
