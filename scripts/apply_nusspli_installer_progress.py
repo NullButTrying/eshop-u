@@ -83,13 +83,39 @@ replace_count("src/utils.c",
 """                uiPump(NULL, NULL);""",
 """                if(!mcpHostMode)
                     uiPump(NULL, NULL);""",
-2, "MCP idle frames are skipped in host mode")
+1, "MCP idle frames are skipped in host mode")
 replace_once("src/utils.c",
 """        if(inst)
         {""",
 """        if(inst && !mcpHostMode)
         {""",
 "standalone MCP cancel overlay is disabled in host mode")
+replace_once("src/installer.c",
+"""#include <installer.h>""",
+"""#include <installer.h>
+#include <queue.h>""",
+"installer routes host errors through the headless queue logger")
+replace_once("src/installer.c",
+"""    showStatusFrame(toScreen, localise("Preparing. This might take some time. Please be patient."), true, 2);""",
+"""    if(!queueIsHeadless())
+        showStatusFrame(toScreen, localise("Preparing. This might take some time. Please be patient."), true, 2);""",
+"installer preparation screen is skipped in host mode")
+replace_count("src/installer.c",
+"""showErrorFrame(""",
+"""queueShowErrorFrame(""",
+5, "installer errors are routed to host logging")
+lines = (ROOT / "src/installer.c").read_text(encoding="utf-8").splitlines()
+count = 0
+for i, line in enumerate(lines):
+    stripped = line.lstrip()
+    if stripped.startswith("addToScreenLog("):
+        indent = line[:len(line) - len(stripped)]
+        lines[i] = indent + "if(!queueIsHeadless()) " + stripped
+        count += 1
+if count != 6:
+    raise SystemExit(f"FAIL: installer screen-log guard: expected 6 calls, found {count}")
+(ROOT / "src/installer.c").write_text("\n".join(lines) + "\n", encoding="utf-8")
+print("PASS: installer screen logging is skipped in host mode")
 replace_once("src/queue.c",
 """#include <queue.h>""",
 """#include <queue.h>

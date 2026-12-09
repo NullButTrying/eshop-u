@@ -61,7 +61,9 @@ require("mcpHostProgress(mcpHostQueueId, progress.sizeProgress, progress.sizeTot
         "mcpHostCancel(mcpHostQueueId)" in utils_c and
         "MCP_InstallTitleAbort(mcpHandle)" in utils_c and
         "if(!mcpHostMode)" in utils_c and "setMcpHostQueueId(title->hostQueueId)" in queue_c and
-        "setMcpHostQueueId(0)" in queue_c,
+        "setMcpHostQueueId(0)" in queue_c and "queueShowErrorFrame(" in installer and
+        "if(!queueIsHeadless())" in installer and
+        all("if(!queueIsHeadless())" in line for line in installer.splitlines() if "addToScreenLog(" in line),
         "MCP installer publishes real progress, polls cancellation, and suppresses standalone UI")
 require("queueShouldContinue()" in queue_c and "queueShouldContinue()" in downloader,
         "host lifecycle cancellation hooks are present")
