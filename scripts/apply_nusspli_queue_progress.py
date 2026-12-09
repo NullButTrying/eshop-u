@@ -232,11 +232,17 @@ void queueShowErrorFrame(const char *message)
 }""",
 "headless error UI is redirected to host logging")
 
-import re
-pat = r"(?m)^(\\s*)addToScreenLog(\\((.*)\\);$"
-script, count = re.subn(pat, r"\\1if(!queueIsHeadless()) addToScreenLog(\\2);", script)
+lines = (ROOT / "src/downloader.c").read_text(encoding="utf-8").splitlines()
+count = 0
+for i, line in enumerate(lines):
+    stripped = line.lstrip()
+    if stripped.startswith("addToScreenLog("):
+        indent = line[:len(line) - len(stripped)]
+        lines[i] = indent + "if(!queueIsHeadless()) " + stripped
+        count += 1
 if count < 8:
     raise SystemExit(f"expected multiple addToScreenLog calls, got {count}")
+(ROOT / "src/downloader.c").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 replace_once("src/downloader.c",
 """                if(!rambuf)
