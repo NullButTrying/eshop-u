@@ -27,6 +27,8 @@ jobs:
           expected="80be5b85983d52655b6e2a1a67beb39fa38f5229"
           actual="$(git -C third_party/NUSspli rev-parse HEAD)"
           test "$actual" = "$expected"
+      - name: Check adaptation scripts parse
+        run: python3 -m py_compile scripts/apply_nusspli_title_id_guard.py scripts/apply_nusspli_queue_progress.py scripts/check_nusspli_contract.py
       - name: Apply maintained source adaptations
         shell: bash
         run: |
