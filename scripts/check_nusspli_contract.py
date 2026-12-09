@@ -57,6 +57,16 @@ require("queueShouldContinue()" in queue_c and "queueShouldContinue()" in downlo
         "host lifecycle cancellation hooks are present")
 require("enableApd(" not in queue_c and queue_c.count("queueSetBusy(false)") >= 2,
         "native queue releases the host busy state on success and failure")
+require("hostQueueId" in queue_h and "titleDownloaded" in queue_h and "titleTotal" in queue_h,
+        "native queue carries storefront IDs and per-title byte totals")
+require("setQueueProgressCallback" in queue_h and "queuePublishProgress" in queue_c,
+        "native queue exposes a host-owned progress callback")
+require("queueData.hostQueueId = title->hostQueueId" in queue_c and
+        "queueData.titleTotal" in queue_c,
+        "queue worker propagates ID and computes per-title transfer size")
+require("queuePublishProgress(queueData->hostQueueId" in downloader and
+        "queueData->titleDownloaded += dld" in downloader,
+        "native downloader sampler publishes monotonic per-title byte progress")
 require("engine_unavailable" in local_server and "#pragma weak eshop_nus_init" in local_server,
         "storefront download routes fail closed while the native engine is absent")
 require("addToQueue(" not in local_server and "getTitleQueue(" not in local_server,
