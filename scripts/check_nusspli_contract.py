@@ -66,8 +66,8 @@ require("setQueueCancelCallback" in queue_h and "queueCancelRequested" in downlo
         "queueShowErrorDialog" in downloader and "queueShowErrorFrame" in downloader and
         "setQueueLogCallback" in queue_h and "queueReportError" in queue_c and
         all("if(!queueIsHeadless())" in line for line in downloader.splitlines() if "addToScreenLog(" in line) and
-        re.search(r"(?<!queue)showErrorDialog\\(", downloader) is None and
-        re.search(r"(?<!queue)showErrorFrame\\(", downloader) is None,
+        re.search(r"(?<!queue)showErrorDialog\(", downloader) is None and
+        re.search(r"(?<!queue)showErrorFrame\(", downloader) is None,
         "headless downloader routes transfer cancellation and non-network errors away from standalone UI")
 require("queueData.hostQueueId = title->hostQueueId" in queue_c and
         "queueData.titleTotal" in queue_c,
