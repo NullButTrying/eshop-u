@@ -11,6 +11,7 @@ pinned upstream source changes.
 - `0002-queue-downloader-host-lifecycle.patch`: provide host lifecycle callbacks for queue/downloader continuation and busy state.
 - `0003-require-real-ticket.patch`: remove synthetic ticket fallback and legacy ticket repair.
 - `scripts/apply_nusspli_title_id_guard.py`: reject a correctly signed TMD if its embedded title ID does not match the title requested by the caller.
+- `scripts/apply_nusspli_queue_progress.py`: carry storefront queue IDs into the native queue worker and publish per-title byte progress from the downloader sampler.
 
 These are source adaptations, not a compiled or tested Wii U engine. Do not
 enable storefront download endpoints until a serialized engine worker,

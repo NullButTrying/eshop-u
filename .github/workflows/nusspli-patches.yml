@@ -8,6 +8,7 @@ on:
       - "patches/nusspli/**"
       - "scripts/check_nusspli_contract.py"
       - "scripts/apply_nusspli_title_id_guard.py"
+      - "scripts/apply_nusspli_queue_progress.py"
       - ".gitmodules"
       - ".github/workflows/nusspli-patches.yml"
   workflow_dispatch:
