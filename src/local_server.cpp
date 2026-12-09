@@ -129,7 +129,8 @@ static void nus_host_progress(void *, uint32_t queue_id,
         EShopNusStatus *st = &s_nusStatus[i];
         if (nus_status_is_terminal(st->state)) break;
         st->bytes_total = bytes_total;
-        st->bytes_done = bytes_total && bytes_done > bytes_total ? bytes_total : bytes_done;
+        uint64_t bounded = bytes_total && bytes_done > bytes_total ? bytes_total : bytes_done;
+        if (bounded > st->bytes_done) st->bytes_done = bounded;
         if (st->state == ESHOP_NUS_QUEUED || st->state == ESHOP_NUS_METADATA)
             st->state = ESHOP_NUS_DOWNLOADING;
         break;
