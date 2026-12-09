@@ -64,6 +64,8 @@ require("setQueueProgressCallback" in queue_h and "queuePublishProgress" in queu
 require("setQueueCancelCallback" in queue_h and "queueCancelRequested" in downloader and
         "if(!queueIsHeadless())" in downloader and "queueIsHeadless()" in queue_c and
         "queueShowErrorDialog" in downloader and "queueShowErrorFrame" in downloader and
+        "static bool resetNetwork()" in downloader and "queueReportError(toScreen)" in downloader and
+        "OSSleepTicks(OSMillisecondsToTicks(1000 / FRAMERATE))" in downloader and
         "setQueueLogCallback" in queue_h and "queueReportError" in queue_c and
         all("if(!queueIsHeadless())" in line for line in downloader.splitlines() if "addToScreenLog(" in line) and
         re.search(r"(?<!queue)showErrorDialog\(", downloader) is None and

@@ -178,7 +178,7 @@ replace_once("src/downloader.c",
     debugPrintf("curl_easy_perform() returned: %d", ret);""",
 "headless downloader does not touch standalone overlays")
 
-print("NUSspli progress, cancellation, and headless error seams applied (source transformation only; no Wii U build).")
+print("NUSspli progress, cancellation, headless error, and network recovery seams applied (source transformation only; no Wii U build).")
 
 replace_once("include/queue.h",
 """    bool queueIsHeadless();""",
@@ -276,3 +276,102 @@ replace_once("src/downloader.c",
 """showErrorFrame("Can't save title.tik file!");""",
 """queueShowErrorFrame("Can't save title.tik file!");""",
 "ticket write error is host-reported in headless mode")
+
+replace_once("src/downloader.c",
+"""static void resetNetwork()""",
+"""static bool resetNetwork()""",
+"network reset reports success to the queue worker")
+replace_once("src/downloader.c",
+"""    void *ovl = uiShowOverlay(localise("Preparing. This might take some time. Please be patient."));""",
+"""    void *ovl = queueIsHeadless() ? NULL : uiShowOverlay(localise("Preparing. This might take some time. Please be patient."));""",
+"network recovery overlay is optional in host mode")
+replace_all("src/downloader.c",
+"""            uiPresentFrame();""",
+"""            if(queueIsHeadless())
+                OSSleepTicks(OSMillisecondsToTicks(1000 / FRAMERATE));
+            else
+                uiPresentFrame();""",
+2, "network recovery waits without standalone UI in host mode")
+replace_once("src/downloader.c",
+"""        if(!closed && AppRunning(true))
+        {
+            if(ovl)""",
+"""        if(!closed && AppRunning(true))
+        {
+            if(queueIsHeadless())
+            {
+                queueReportError("NUSspli could not close the network connection during recovery.");
+                return false;
+            }
+            if(ovl)""",
+"headless network-close failure is reported without UI")
+replace_once("src/downloader.c",
+"""                    if(ovl)
+                        uiHideOverlay(ovl);
+
+                    return;""",
+"""                    if(ovl)
+                        uiHideOverlay(ovl);
+
+                    return true;""",
+"network recovery returns success after reconnect")
+replace_once("src/downloader.c",
+"""    if(showNetworkError(localise("Error connecting to network!")))""",
+"""    if(queueIsHeadless())
+    {
+        queueReportError("NUSspli could not reconnect to the network.");
+        return false;
+    }
+
+    if(showNetworkError(localise("Error connecting to network!")))""",
+"headless network-connect failure is reported without UI")
+replace_once("src/downloader.c",
+"""exitApp:
+    if(AppRunning(true))
+        exitToHome(false);
+}""",
+"""exitApp:
+    if(AppRunning(true))
+    {
+        if(queueIsHeadless())
+            queueReportError("NUSspli network recovery was interrupted.");
+        else
+            exitToHome(false);
+    }
+    return false;
+}""",
+"headless network recovery never exits the host applet")
+replace_once("src/downloader.c",
+"""        if(showNetworkError(toScreen))
+        {
+            resetNetwork();
+            flushIOQueue(); // We flush here so the last file is completely on disc and closed before we retry.
+            goto retry;
+        }
+
+        resetNetwork();
+        return 1;""",
+"""        if(queueIsHeadless())
+        {
+            queueReportError(toScreen);
+            if(resetNetwork())
+            {
+                flushIOQueue();
+                goto retry;
+            }
+            return 1;
+        }
+
+        if(showNetworkError(toScreen))
+        {
+            if(resetNetwork())
+            {
+                flushIOQueue(); // We flush here so the last file is completely on disc and closed before we retry.
+                goto retry;
+            }
+            return 1;
+        }
+
+        resetNetwork();
+        return 1;""",
+"headless transfer errors use bounded host network recovery instead of UI prompts")
