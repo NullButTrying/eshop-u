@@ -55,6 +55,8 @@ require("generateTik(" not in downloader and "generateTik(" not in installer,
         "synthetic ticket generation is absent from download/install sources")
 require("queueShouldContinue()" in queue_c and "queueShouldContinue()" in downloader,
         "host lifecycle cancellation hooks are present")
+require("enableApd(" not in queue_c and queue_c.count("queueSetBusy(false)") >= 2,
+        "native queue releases the host busy state on success and failure")
 require("engine_unavailable" in local_server and "#pragma weak eshop_nus_init" in local_server,
         "storefront download routes fail closed while the native engine is absent")
 require("addToQueue(" not in local_server and "getTitleQueue(" not in local_server,

@@ -595,7 +595,7 @@ host may stop work during applet shutdown; default continuation is true.
 +    queueSetBusy(false);
 +    return true;
 +exitApd:
-+    enableApd();
++    queueSetBusy(false);
 +    return false;
 +}
 +
