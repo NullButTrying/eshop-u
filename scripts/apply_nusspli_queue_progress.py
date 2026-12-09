@@ -186,7 +186,7 @@ replace_once("include/queue.h",
     typedef void (*NUSspliLogFn)(int level, const char *message);
     void setQueueLogCallback(NUSspliLogFn callback);
     void queueReportError(const char *message);
-    ErrorOptions queueShowErrorDialog(const char *message, ErrorOptions options);
+    int queueShowErrorDialog(const char *message, int options);
     void queueShowErrorFrame(const char *message);""",
 "headless error reporting ABI")
 replace_once("src/queue.c",
@@ -214,12 +214,12 @@ void queueReportError(const char *message)
     if(hostLog != NULL && message != NULL)
         hostLog(3, message);
 }
-ErrorOptions queueShowErrorDialog(const char *message, ErrorOptions options)
+int queueShowErrorDialog(const char *message, int options)
 {
     if(queueIsHeadless())
     {
         queueReportError(message);
-        return (ErrorOptions)0;
+        return 0;
     }
     return showErrorDialog(message, options);
 }
@@ -233,7 +233,7 @@ void queueShowErrorFrame(const char *message)
 "headless error UI is redirected to host logging")
 
 import re
-pat = r"(?m)^(\\s*)addToScreenLog\\((.*)\\);$"
+pat = r"(?m)^(\\s*)addToScreenLog(\\((.*)\\);$"
 script, count = re.subn(pat, r"\\1if(!queueIsHeadless()) addToScreenLog(\\2);", script)
 if count < 8:
     raise SystemExit(f"expected multiple addToScreenLog calls, got {count}")
@@ -244,14 +244,24 @@ replace_once("src/downloader.c",
 """                if(!rambuf && !queueIsHeadless())
                     checkForQueueErrors();""",
 "standalone queue error overlay is skipped in headless mode")
-replace_once("src/downloader.c",
+
+def replace_all(path, old, new, expected, label):
+    p = ROOT / path
+    s = p.read_text(encoding="utf-8")
+    n = s.count(old)
+    if n != expected:
+        raise SystemExit(f"FAIL: {label}: expected {expected} anchors, found {n}")
+    p.write_text(s.replace(old, new), encoding="utf-8")
+    print(f"PASS: {label} ({n})")
+
+replace_all("src/downloader.c",
 """if(showErrorDialog(toScreen, B_RETURN | Y_RETRY) & Y_RETRY)""",
 """if(queueShowErrorDialog(toScreen, B_RETURN | Y_RETRY) & Y_RETRY)""",
-"HTTP error dialog is host-reported in headless mode")
-replace_once("src/downloader.c",
+2, "HTTP error dialogs are host-reported in headless mode")
+replace_all("src/downloader.c",
 """showErrorFrame(translateFSErr(err));""",
 """queueShowErrorFrame(translateFSErr(err));""",
-"filesystem error frame is host-reported in headless mode")
+2, "filesystem error frames are host-reported in headless mode")
 replace_once("src/downloader.c",
 """showErrorFrame("Can't save title.tmd file!");""",
 """queueShowErrorFrame("Can't save title.tmd file!");""",

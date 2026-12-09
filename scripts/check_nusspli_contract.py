@@ -64,7 +64,7 @@ require("setQueueProgressCallback" in queue_h and "queuePublishProgress" in queu
 require("setQueueCancelCallback" in queue_h and "queueCancelRequested" in downloader and
         "if(!queueIsHeadless())" in downloader and "queueIsHeadless()" in queue_c and
         "queueShowErrorDialog" in downloader and "queueShowErrorFrame" in downloader and
-        "setQueueLogCallback" in queue_h,
+        "setQueueLogCallback" in queue_h and "queueReportError" in queue_c,
         "headless downloader uses host cancellation and host logging instead of standalone UI")
 require("queueData.hostQueueId = title->hostQueueId" in queue_c and
         "queueData.titleTotal" in queue_c,
