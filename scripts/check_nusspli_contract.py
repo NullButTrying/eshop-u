@@ -72,6 +72,9 @@ require("engine_unavailable" in local_server and "#pragma weak eshop_nus_init" i
 require("addToQueue(" not in local_server and "getTitleQueue(" not in local_server,
         "HTTP server never mutates or reads the upstream queue directly")
 require("host.status_changed = nus_host_status;" in local_server and
+        "host.progress_changed = nus_host_progress;" in local_server and
+        "st->bytes_done = bytes_total && bytes_done > bytes_total ? bytes_total : bytes_done;" in local_server and
+        "st->state = ESHOP_NUS_DOWNLOADING;" in local_server and
         "nus_host_status_get(id, &st)" in local_server and "eshop_nus_get_status" not in local_server,
         "HTTP status reads mutex-protected host snapshots, not the native queue/worker")
 require("nus_status_is_terminal" in local_server and

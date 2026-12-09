@@ -120,6 +120,22 @@ static void nus_host_status(void *, const EShopNusStatus *status) {
     s_nusStatus[slot] = *status;
     OSUnlockMutex(&s_nusStatusMutex);
 }
+static void nus_host_progress(void *, uint32_t queue_id,
+                            uint64_t bytes_done, uint64_t bytes_total) {
+    if (!queue_id) return;
+    OSLockMutex(&s_nusStatusMutex);
+    for (unsigned i = 0; i < 32; ++i) {
+        if (!s_nusStatusUsed[i] || s_nusStatus[i].queue_id != queue_id) continue;
+        EShopNusStatus *st = &s_nusStatus[i];
+        if (nus_status_is_terminal(st->state)) break;
+        st->bytes_total = bytes_total;
+        st->bytes_done = bytes_total && bytes_done > bytes_total ? bytes_total : bytes_done;
+        if (st->state == ESHOP_NUS_QUEUED || st->state == ESHOP_NUS_METADATA)
+            st->state = ESHOP_NUS_DOWNLOADING;
+        break;
+    }
+    OSUnlockMutex(&s_nusStatusMutex);
+}
 static bool nus_host_status_get(uint32_t queue_id, EShopNusStatus *out) {
     if (!queue_id || !out) return false;
     bool found = false;
@@ -145,6 +161,7 @@ static bool nus_engine_init() {
     host.cancel_requested = nus_host_cancel;
     host.applet_running = nus_host_applet_running;
     host.status_changed = nus_host_status;
+    host.progress_changed = nus_host_progress;
     __atomic_store_n(&s_nusInstance, __atomic_load_n(&g_es_instance, __ATOMIC_SEQ_CST), __ATOMIC_SEQ_CST);
     s_nusReady = eshop_nus_init(&host);
     if (!s_nusReady) __atomic_store_n(&s_nusInstance, 0, __ATOMIC_SEQ_CST);

@@ -58,6 +58,9 @@ typedef struct {
     /* Called by the engine worker whenever a queue item's public status changes.
        The callback must not block on network I/O or call back into the engine. */
     void (*status_changed)(void *user, const EShopNusStatus *status);
+    /* Lightweight byte-progress callback; may run on the native download worker. */
+    void (*progress_changed)(void *user, uint32_t queue_id,
+                             uint64_t bytes_done, uint64_t bytes_total);
 } EShopNusHost;
 
 /*
