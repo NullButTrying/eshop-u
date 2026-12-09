@@ -293,10 +293,10 @@ replace_all("src/downloader.c",
                 uiPresentFrame();""",
 2, "network recovery waits without standalone UI in host mode")
 replace_once("src/downloader.c",
-"""        if(!closed && AppRunning(true))
+"""        if(!closed && queueShouldContinue())
         {
             if(ovl)""",
-"""        if(!closed && AppRunning(true))
+"""        if(!closed && queueShouldContinue())
         {
             if(queueIsHeadless())
             {
@@ -327,11 +327,11 @@ replace_once("src/downloader.c",
 "headless network-connect failure is reported without UI")
 replace_once("src/downloader.c",
 """exitApp:
-    if(AppRunning(true))
+    if(queueShouldContinue())
         exitToHome(false);
 }""",
 """exitApp:
-    if(AppRunning(true))
+    if(queueShouldContinue())
     {
         if(queueIsHeadless())
             queueReportError("NUSspli network recovery was interrupted.");
