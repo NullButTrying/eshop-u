@@ -93,4 +93,89 @@ replace_once("src/downloader.c",
             queueData->titleDownloaded += dld;
         }""",
 "completed files advance per-title progress baseline")
-print("NUSspli progress seam applied (source transformation only; no Wii U build).")
+
+replace_once("include/queue.h",
+"""    void queuePublishProgress(uint32_t queueId, uint64_t bytesDone, uint64_t bytesTotal);""",
+"""    void queuePublishProgress(uint32_t queueId, uint64_t bytesDone, uint64_t bytesTotal);
+    typedef bool (*NUSspliCancelRequestedFn)(uint32_t queueId);
+    void setQueueCancelCallback(NUSspliCancelRequestedFn callback);
+    bool queueCancelRequested(uint32_t queueId);
+    bool queueIsHeadless();""",
+"host cancellation and headless mode ABI")
+replace_once("src/queue.c",
+"""static NUSspliProgressFn hostProgress;
+static NUSspliShouldContinueFn hostShouldContinue;""",
+"""static NUSspliProgressFn hostProgress;
+static NUSspliCancelRequestedFn hostCancelRequested;
+static NUSspliShouldContinueFn hostShouldContinue;""",
+"queue worker owns cancellation callback")
+replace_once("src/queue.c",
+"""void queuePublishProgress(uint32_t queueId, uint64_t bytesDone, uint64_t bytesTotal)
+{
+    if(hostProgress != NULL && queueId != 0)
+        hostProgress(queueId, bytesDone, bytesTotal);
+}""",
+"""void queuePublishProgress(uint32_t queueId, uint64_t bytesDone, uint64_t bytesTotal)
+{
+    if(hostProgress != NULL && queueId != 0)
+        hostProgress(queueId, bytesDone, bytesTotal);
+}
+void setQueueCancelCallback(NUSspliCancelRequestedFn callback)
+{
+    hostCancelRequested = callback;
+}
+bool queueCancelRequested(uint32_t queueId)
+{
+    return queueId != 0 && hostCancelRequested != NULL && hostCancelRequested(queueId);
+}
+bool queueIsHeadless()
+{
+    return hostShouldContinue != NULL;
+}""",
+"native queue exposes host cancellation and headless mode")
+replace_once("src/downloader.c",
+"""        uiPump(drawDownloadProgressFrame, &view);
+
+        if(cancelOverlay == NULL)
+        {""",
+"""        if(queueCancelRequested(queueData != NULL ? queueData->hostQueueId : 0))
+        {
+            userCancelled = true;
+            cdata.error = CURLE_ABORTED_BY_CALLBACK;
+            break;
+        }
+
+        if(!queueIsHeadless())
+        {
+            uiPump(drawDownloadProgressFrame, &view);
+
+            if(cancelOverlay == NULL)
+            {""",
+"headless downloader polls host cancellation instead of rendering")
+replace_once("src/downloader.c",
+"""            if(vpad.trigger & VPAD_BUTTON_B)
+                closeCancelOverlay();
+        }
+    }
+
+    stopThread(dlThread, (int *)&ret);""",
+"""            if(vpad.trigger & VPAD_BUTTON_B)
+                closeCancelOverlay();
+            }
+        }
+    }
+
+    stopThread(dlThread, (int *)&ret);""",
+"standalone cancel overlay remains scoped to standalone mode")
+replace_once("src/downloader.c",
+"""    if(cancelOverlay != NULL)
+        closeCancelOverlay();
+
+    debugPrintf("curl_easy_perform() returned: %d", ret);""",
+"""    if(cancelOverlay != NULL && !queueIsHeadless())
+        closeCancelOverlay();
+
+    debugPrintf("curl_easy_perform() returned: %d", ret);""",
+"headless downloader does not touch standalone overlays")
+
+print("NUSspli progress and headless cancellation seams applied (source transformation only; no Wii U build).")

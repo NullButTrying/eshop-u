@@ -61,6 +61,9 @@ require("hostQueueId" in queue_h and "titleDownloaded" in queue_h and "titleTota
         "native queue carries storefront IDs and per-title byte totals")
 require("setQueueProgressCallback" in queue_h and "queuePublishProgress" in queue_c,
         "native queue exposes a host-owned progress callback")
+require("setQueueCancelCallback" in queue_h and "queueCancelRequested" in downloader and
+        "if(!queueIsHeadless())" in downloader and "queueIsHeadless()" in queue_c,
+        "headless downloader uses host cancellation without invoking standalone frame/input UI")
 require("queueData.hostQueueId = title->hostQueueId" in queue_c and
         "queueData.titleTotal" in queue_c,
         "queue worker propagates ID and computes per-title transfer size")
