@@ -11,6 +11,9 @@ on:
       - "scripts/apply_nusspli_queue_progress.py"
       - "scripts/apply_nusspli_installer_progress.py"
       - "scripts/apply_nusspli_queue_headless.py"
+      - "src/**"
+      - "Makefile"
+      - ".github/wiiu-builder.Dockerfile"
       - ".gitmodules"
       - ".github/workflows/nusspli-patches.yml"
   workflow_dispatch:
@@ -47,3 +50,23 @@ jobs:
           python3 scripts/apply_nusspli_installer_progress.py
           python3 scripts/apply_nusspli_queue_headless.py
           python3 scripts/check_nusspli_contract.py
+
+  wiiu-plugin-build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Build pinned devkitPro environment
+        run: docker build -f .github/wiiu-builder.Dockerfile -t eshop-u-wiiu-builder .
+      - name: Compile Aroma WUPS plugin
+        run: docker run --rm -v "${{ github.workspace }}:/project" -w /project eshop-u-wiiu-builder bash -lc "make clean && make"
+      - name: Verify plugin artifact
+        run: test -s eshop-u.wps
+      - name: Upload WUPS plugin
+        uses: actions/upload-artifact@v4
+        with:
+          name: eshop-u-wps
+          path: eshop-u.wps
+          if-no-files-found: error
