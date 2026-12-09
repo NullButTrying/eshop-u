@@ -57,6 +57,9 @@ require("generateTik(" not in downloader and "generateTik(" not in installer,
         "synthetic ticket generation is absent from download/install sources")
 require("setMcpHostCallbacks" in utils_h and "setMcpHostQueueId" in utils_h,
         "MCP installer exposes host progress/cancellation callback ABI")
+require("setMcpHostCallbacks(hostProgress, hostCancelRequested, queueIsHeadless())" in queue_c and
+        "setQueueProgressCallback" in queue_h and "setQueueCancelCallback" in queue_h,
+        "queue progress/cancel registration is forwarded into the MCP installer")
 require("mcpHostProgress(mcpHostQueueId, progress.sizeProgress, progress.sizeTotal)" in utils_c and
         "mcpHostCancel(mcpHostQueueId)" in utils_c and
         "MCP_InstallTitleAbort(mcpHandle)" in utils_c and

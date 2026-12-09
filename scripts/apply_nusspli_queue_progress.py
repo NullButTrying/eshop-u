@@ -41,6 +41,7 @@ replace_once("src/queue.c",
 """void setQueueProgressCallback(NUSspliProgressFn callback)
 {
     hostProgress = callback;
+    setMcpHostCallbacks(hostProgress, hostCancelRequested, queueIsHeadless());
 }
 void queuePublishProgress(uint32_t queueId, uint64_t bytesDone, uint64_t bytesTotal)
 {
@@ -123,6 +124,7 @@ replace_once("src/queue.c",
 void setQueueCancelCallback(NUSspliCancelRequestedFn callback)
 {
     hostCancelRequested = callback;
+    setMcpHostCallbacks(hostProgress, hostCancelRequested, queueIsHeadless());
 }
 bool queueCancelRequested(uint32_t queueId)
 {
@@ -133,6 +135,15 @@ bool queueIsHeadless()
     return hostShouldContinue != NULL;
 }""",
 "native queue exposes host cancellation and headless mode")
+replace_once("src/queue.c",
+"""    hostShouldContinue = shouldContinue;
+    hostSetBusy = setBusy;
+}""",
+"""    hostShouldContinue = shouldContinue;
+    hostSetBusy = setBusy;
+    setMcpHostCallbacks(hostProgress, hostCancelRequested, queueIsHeadless());
+}""",
+"queue lifecycle setup configures MCP headless callbacks")
 replace_once("src/downloader.c",
 """        uiPump(drawDownloadProgressFrame, &view);
 
