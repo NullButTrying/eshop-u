@@ -9,7 +9,8 @@ on:
       - "scripts/check_nusspli_contract.py"
       - "scripts/apply_nusspli_title_id_guard.py"
       - "scripts/apply_nusspli_queue_progress.py"
-      - "scripts/apply_nusspli_installer_progress.py"\n      - "scripts/apply_nusspli_host_enqueue.py"
+      - "scripts/apply_nusspli_installer_progress.py"
+      - "scripts/apply_nusspli_host_enqueue.py"
       - "scripts/apply_nusspli_queue_headless.py"
       - "src/**"
       - "Makefile"
@@ -50,6 +51,7 @@ jobs:
           python3 scripts/apply_nusspli_title_id_guard.py
           python3 scripts/apply_nusspli_queue_progress.py
           python3 scripts/apply_nusspli_installer_progress.py
+          python3 scripts/apply_nusspli_host_enqueue.py
           python3 scripts/apply_nusspli_queue_headless.py
           python3 scripts/check_nusspli_contract.py
 
