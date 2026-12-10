@@ -35,10 +35,20 @@ once("src/menu/predownloadMenu.c",
      """            if(!queueIsHeadless())
                 addToScreenLog("\\"%s\\" is already queued", entry->name);""",
      "duplicate queue notices do not call standalone UI in host mode")
-count("src/menu/predownloadMenu.c",
-      "        saveConfig(false);",
-      "        if(!queueIsHeadless()) saveConfig(false);",
-      2, "TMD failure path does not write standalone config in host mode")
+pd_path = ROOT / "src" / "menu" / "predownloadMenu.c"
+pd_source = pd_path.read_text(encoding="utf-8")
+fetch_start = pd_source.find("static bool pdFetchTmd()")
+fetch_end = pd_source.find("// The pre-selection questions", fetch_start)
+if fetch_start < 0 or fetch_end <= fetch_start:
+    raise SystemExit("FAIL: could not isolate pdFetchTmd()")
+fetch_body = pd_source[fetch_start:fetch_end]
+if fetch_body.count("        saveConfig(false);") != 2:
+    raise SystemExit("FAIL: expected two saveConfig calls inside pdFetchTmd()")
+fetch_body = fetch_body.replace("        saveConfig(false);",
+                                "        if(!queueIsHeadless()) saveConfig(false);")
+pd_path.write_text(pd_source[:fetch_start] + fetch_body + pd_source[fetch_end:],
+                   encoding="utf-8")
+print("PASS: TMD failure path does not write standalone config in host mode (2)")
 once("src/menu/predownloadMenu.c",
      """        showErrorFrame(localise("Invalid title.tmd file!"));""",
      """        if(queueIsHeadless())
