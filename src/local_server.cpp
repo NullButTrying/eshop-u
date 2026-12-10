@@ -2216,6 +2216,19 @@ void local_server_reopened() { s_closing = false; }
 void local_server_on_applet_closed() {
     s_grevBusy = 0;
     g_es_instance = g_es_instance + 1;
+
+    // The eShop applet process and its worker threads are gone at this point.
+    // Drop the host-side NUSspli state as well: otherwise s_nusReady would keep
+    // referring to the previous applet instance and every later launch would
+    // fail nus_host_applet_running() forever.
+    s_nusReady = false;
+    __atomic_store_n(&s_nusInstance, 0, __ATOMIC_SEQ_CST);
+    for (unsigned i = 0; i < 16; ++i)
+        __atomic_store_n(&s_nusCancelIds[i], 0, __ATOMIC_SEQ_CST);
+    memset(s_nusStatus, 0, sizeof(s_nusStatus));
+    memset(s_nusStatusUsed, 0, sizeof(s_nusStatusUsed));
+    s_nusStatusNextTerminal = 0;
+
     s_lsock     = -1;
     s_proxy     = false;
     s_closing   = false;
