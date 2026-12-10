@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Add a UI-independent storefront enqueue adapter to pinned NUSspli."""
+# Build dependencies: the Wii U curl portlib is installed by the builder image.
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1] / "third_party" / "NUSspli"
