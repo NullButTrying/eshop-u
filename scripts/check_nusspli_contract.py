@@ -51,6 +51,11 @@ require(re.search(r"if\s*\(ret\s*==\s*1\)\s*return true;", pd) is not None and
         "queue insertion and duplicate return codes have distinct ownership paths")
 require("typedef struct" in queue_h and "int addToQueue(TitleData *data);" in queue_h,
         "native queue API accepts TitleData")
+require("bool nusspli_enqueue_host(" in pd and
+        "pdFetchTmd()" in pd and "pdTmd->tid != pdEntry->tid" in pd and
+        "titleInfo->hostQueueId = pdHostQueueId;" in pd and
+        "addToOpQueue(pdRambuf, pdEntry, pdTitleVer, pdFolderName)" in pd,
+        "storefront enqueue enters the native queue only after verified TMD retrieval");
 require("bool proccessQueue()" in queue_c and "downloadTitle(" in queue_c,
         "native queue worker uses the real downloader")
 require("generateTik(" not in downloader and "generateTik(" not in installer,
