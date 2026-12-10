@@ -73,14 +73,14 @@ typedef struct {
  * These functions are the target adapter ABI. They must not be called until
  * the NUSspli engine extraction is implemented and linked.
  *
- * title_id is exactly 16 hexadecimal characters. The engine remains
+ * title_id is exactly 16 hexadecimal characters; title_name is the catalogue display name\n * (1–127 UTF-8 bytes, without control characters). The engine remains
  * responsible for metadata, entitlement/ticket validation, content integrity,
  * and install completion. install_after_download=false must leave a clearly
  * reported downloaded-only result.
  */
 bool eshop_nus_init(const EShopNusHost *host);
 void eshop_nus_shutdown(void);
-int eshop_nus_enqueue(const char *title_id, const char *version,
+int eshop_nus_enqueue(const char *title_id, const char *title_name, const char *version,
                       bool install_after_download, bool use_usb);
 bool eshop_nus_cancel(uint32_t queue_id);
 bool eshop_nus_retry(uint32_t queue_id);

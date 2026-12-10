@@ -94,6 +94,11 @@ require("queuePublishProgress(queueData->hostQueueId" in downloader and
         "native downloader sampler publishes monotonic per-title byte progress")
 require("engine_unavailable" in local_server and "#pragma weak eshop_nus_init" in local_server,
         "storefront download routes fail closed while the native engine is absent")
+require("const char *title_name" in (ROOT / "src" / "eshop_nusspli.h").read_text(encoding="utf-8") and
+        'qparam(q, "name", titleName, sizeof(titleName))' in local_server and
+        "valid_title_name(titleName)" in local_server and
+        "'&name=' + encodeURIComponent(it.name || '')" in (ROOT / "shop" / "ninja" / "js" / "eshop.js").read_text(encoding="utf-8"),
+        "storefront passes a validated catalogue title name through the native enqueue ABI")
 require("addToQueue(" not in local_server and "getTitleQueue(" not in local_server,
         "HTTP server never mutates or reads the upstream queue directly")
 require("host.status_changed = nus_host_status;" in local_server and

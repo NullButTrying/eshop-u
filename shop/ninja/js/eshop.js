@@ -1728,6 +1728,7 @@
   function startNusDownload(it) {
     var d = it.download;
     var q = '/nus/enqueue?title=' + encodeURIComponent(d.nus_title_id) +
+      '&name=' + encodeURIComponent(it.name || '') +
       '&version=' + encodeURIComponent(d.ver || '') +
       '&install=1&usb=' + (d.usb ? '1' : '0');
     $('loading').style.display = 'block';

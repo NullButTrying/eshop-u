@@ -173,6 +173,16 @@ static bool valid_title_id(const char *id) {
     for (int i = 0; i < 16; ++i) if (hexv(id[i]) < 0) return false;
     return true;
 }
+static bool valid_title_name(const char *name) {
+    if (!name || !name[0]) return false;
+    size_t length = strlen(name);
+    if (length >= 128) return false;
+    for (size_t i = 0; i < length; ++i) {
+        unsigned char c = (unsigned char) name[i];
+        if (c < 0x20 || c == 0x7f) return false;
+    }
+    return true;
+}
 
 static char s_user[nn::act::AccountIdSize + 1] = "";
 
@@ -501,9 +511,12 @@ static int dl_main(int, const char **) {
 
 // NUSspli queue API, kept separate from the Homebrew App Store /dl worker.
 static void handle_nus_enqueue(int c, const char *q) {
-    char titleId[20], version[40] = "", install[8] = "1", usb[8] = "0";
+    char titleId[20], titleName[128], version[40] = "", install[8] = "1", usb[8] = "0";
     if (!qparam(q, "title", titleId, sizeof(titleId)) || !valid_title_id(titleId)) {
         reply_json(c, "{\"ok\":0,\"err\":\"title_id\"}"); return;
+    }
+    if (!qparam(q, "name", titleName, sizeof(titleName)) || !valid_title_name(titleName)) {
+        reply_json(c, "{\"ok\":0,\"err\":\"title_name\"}"); return;
     }
     qparam(q, "version", version, sizeof(version));
     qparam(q, "install", install, sizeof(install));
@@ -512,7 +525,7 @@ static void handle_nus_enqueue(int c, const char *q) {
         const char *e = "{\"ok\":0,\"err\":\"engine_unavailable\"}";
         reply(c, 503, "application/json", e, (int) strlen(e)); return;
     }
-    int id = eshop_nus_enqueue(titleId, version, strcmp(install, "0") != 0, strcmp(usb, "1") == 0);
+    int id = eshop_nus_enqueue(titleId, titleName, version, strcmp(install, "0") != 0, strcmp(usb, "1") == 0);
     if (id < 0) { reply_json(c, "{\"ok\":0,\"err\":\"queue_rejected\"}"); return; }
     char out[96]; snprintf(out, sizeof(out), "{\"ok\":1,\"id\":%u}", (unsigned) id); reply_json(c, out);
 }
