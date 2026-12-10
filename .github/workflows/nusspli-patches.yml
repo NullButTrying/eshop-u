@@ -64,6 +64,23 @@ jobs:
           submodules: recursive
       - name: Build pinned devkitPro environment
         run: docker build -f .github/wiiu-builder.Dockerfile -t eshop-u-wiiu-builder .
+      - name: Compile the NUSspli host enqueue adapter
+        run: |
+          docker run --rm -v "${{ github.workspace }}:/project" -w /project eshop-u-wiiu-builder bash -lc '
+            set -euo pipefail
+            cd third_party/NUSspli
+            for patch in ../../patches/nusspli/000[1-3]-*.patch; do git apply "$patch"; done
+            cd ../..
+            python3 scripts/apply_nusspli_title_id_guard.py
+            python3 scripts/apply_nusspli_queue_progress.py
+            python3 scripts/apply_nusspli_installer_progress.py
+            python3 scripts/apply_nusspli_host_enqueue.py
+            python3 scripts/apply_nusspli_queue_headless.py
+            powerpc-eabi-gcc -std=gnu11 -Wall -Wextra -O2 -ffunction-sections -D__WIIU__ -D__WUT__ -DIOAPI_NO_64 -D__unix__ \
+              -I"$DEVKITPRO/wut/include" -I"$DEVKITPRO/portlibs/ppc/include" \
+              -Ithird_party/NUSspli/include -c third_party/NUSspli/src/host_enqueue.c \
+              -o /tmp/nusspli-host-enqueue.o
+          '
       - name: Compile Aroma WUPS plugin
         run: docker run --rm -v "${{ github.workspace }}:/project" -w /project eshop-u-wiiu-builder bash -lc "make clean && make"
       - name: Verify plugin artifact
