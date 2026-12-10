@@ -76,7 +76,9 @@ bool nusspli_enqueue_host(const TitleEntry *entry, const char *titleVer,
 {
     if(!queueIsHeadless() || entry == NULL || entry->name == NULL ||
        entry->tid == 0 || hostQueueId == 0 || !validDevice(downloadDevice, false) ||
-       (install && !validDevice(installDevice, true)) || !validFolder(folderName))
+       (install && (!validDevice(installDevice, true) ||
+        toUSB != ((installDevice & NUSDEV_USB) != 0) ||
+        (toUSB && installDevice != getUSB()))) || !validFolder(folderName))
         return false;
 
     size_t nameLen = strlen(entry->name);
