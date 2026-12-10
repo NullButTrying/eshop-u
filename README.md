@@ -50,7 +50,7 @@ Current plugin release: **1.4.5**. See [the release notes](CHANGELOG.md) for cha
 
 ## Requirements
 
-- A Wii U with **Aroma**, **Mocha**, and **Inkay** (Pretendo Network).
+- A Wii U with **Aroma**, **Mocha**, **Inkay** (Pretendo Network), and the **KernelModule** (`KernelModule.wms`) installed in the active Aroma environment's `modules` folder. `libkernel` is required by the plugin and needs the KernelModule running through WUMSLoader.
 
 That's all: no PC, no Python and no server of your own. The plugin already comes with a default store.
 
