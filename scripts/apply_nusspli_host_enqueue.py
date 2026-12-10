@@ -39,6 +39,8 @@ source = r'''#include <host_enqueue.h>
 #include <queue.h>
 #include <utils.h>
 
+#define NUSSPLI_DOWNLOAD_URL "http://ccs.cdn.wup.shop.nintendo.net/ccs/download/"
+
 extern RAMBUF *allocRamBuf(void);
 extern void freeRamBuf(RAMBUF *rambuf);
 extern int downloadFile(const char *url, char *file, void *data, FileType type, bool resume, void *queueData, RAMBUF *rambuf);
@@ -97,7 +99,7 @@ bool nusspli_enqueue_host(const TitleEntry *entry, const char *titleVer,
     char tmdFile[] = "title.tmd";
     hex(entry->tid, 16, tid);
     int written = snprintf(url, sizeof(url), "%s%s/tmd%s%s",
-                           DOWNLOAD_URL, tid,
+                           NUSSPLI_DOWNLOAD_URL, tid,
                            versionLen ? "." : "",
                            versionLen ? titleVer : "");
     if(written < 0 || (size_t)written >= sizeof(url))
@@ -170,10 +172,9 @@ qh = queue_header.read_text(encoding="utf-8")
 if qh.count("#include <curl/curl.h>") != 1:
     raise SystemExit("FAIL: expected one curl include in queue.h")
 qh = qh.replace("#include <curl/curl.h>", "#include <stdint.h>")
-if qh.count("curl_off_t downloaded;") != 1 or qh.count("curl_off_t dlSize;") != 1:
-    raise SystemExit("FAIL: queue byte counter declarations changed")
-qh = qh.replace("curl_off_t downloaded;", "int64_t downloaded;")
-qh = qh.replace("curl_off_t dlSize;", "int64_t dlSize;")
+if qh.count("curl_off_t") != 4:
+    raise SystemExit("FAIL: expected four Curl counter fields in queue.h")
+qh = qh.replace("curl_off_t", "int64_t")
 queue_header.write_text(qh, encoding="utf-8")
 print("PASS: queue ABI no longer imports Curl headers")
 print("UI-independent NUSspli storefront enqueue adapter installed.")
