@@ -99,6 +99,11 @@ require("const char *title_name" in (ROOT / "src" / "eshop_nusspli.h").read_text
         "valid_title_name(titleName)" in local_server and
         "'&name=' + encodeURIComponent(it.name || '')" in (ROOT / "shop" / "ninja" / "js" / "eshop.js").read_text(encoding="utf-8"),
         "storefront passes a validated catalogue title name through the native enqueue ABI")
+require("static bool parse_nus_queue_id(const char *text, uint32_t *out)" in local_server and
+        local_server.count("!parse_nus_queue_id(value, &id)") == 2 and
+        "if (value > (UINT32_MAX - digit) / 10) return false;" in local_server and
+        "if (value == 0) return false;" in local_server,
+        "NUSspli status, cancel, and retry reject malformed, zero, and overflowing queue IDs")
 require("addToQueue(" not in local_server and "getTitleQueue(" not in local_server,
         "HTTP server never mutates or reads the upstream queue directly")
 require("host.status_changed = nus_host_status;" in local_server and

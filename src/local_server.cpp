@@ -184,6 +184,22 @@ static bool valid_title_name(const char *name) {
     return true;
 }
 
+// Queue IDs are opaque positive 32-bit values. Reject signs, whitespace,
+// trailing junk, zero, and overflow instead of letting strtoul wrap them.
+static bool parse_nus_queue_id(const char *text, uint32_t *out) {
+    if (!text || !text[0] || !out) return false;
+    uint32_t value = 0;
+    for (const char *p = text; *p; ++p) {
+        if (*p < '0' || *p > '9') return false;
+        uint32_t digit = (uint32_t) (*p - '0');
+        if (value > (UINT32_MAX - digit) / 10) return false;
+        value = value * 10 + digit;
+    }
+    if (value == 0) return false;
+    *out = value;
+    return true;
+}
+
 static char s_user[nn::act::AccountIdSize + 1] = "";
 
 // ---------------------------------------------------------------------------
@@ -531,8 +547,10 @@ static void handle_nus_enqueue(int c, const char *q) {
 }
 static void handle_nus_status(int c, const char *q) {
     char value[20];
-    if (!qparam(q, "id", value, sizeof(value))) { reply_json(c, "{\"ok\":0,\"err\":\"id\"}"); return; }
-    uint32_t id = (uint32_t) strtoul(value, nullptr, 10);
+    uint32_t id = 0;
+    if (!qparam(q, "id", value, sizeof(value)) || !parse_nus_queue_id(value, &id)) {
+        reply_json(c, "{\"ok\":0,\"err\":\"id\"}"); return;
+    }
     if (!nus_engine_init()) {
         const char *e = "{\"ok\":0,\"err\":\"engine_unavailable\"}";
         reply(c, 503, "application/json", e, (int) strlen(e)); return;
@@ -550,8 +568,10 @@ static void handle_nus_status(int c, const char *q) {
 }
 static void handle_nus_control(int c, const char *q, bool retry) {
     char value[20];
-    if (!qparam(q, "id", value, sizeof(value))) { reply_json(c, "{\"ok\":0,\"err\":\"id\"}"); return; }
-    uint32_t id = (uint32_t) strtoul(value, nullptr, 10);
+    uint32_t id = 0;
+    if (!qparam(q, "id", value, sizeof(value)) || !parse_nus_queue_id(value, &id)) {
+        reply_json(c, "{\"ok\":0,\"err\":\"id\"}"); return;
+    }
     if (!nus_engine_init()) {
         const char *e = "{\"ok\":0,\"err\":\"engine_unavailable\"}";
         reply(c, 503, "application/json", e, (int) strlen(e)); return;
