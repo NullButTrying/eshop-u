@@ -57,8 +57,10 @@ require("bool nusspli_enqueue_host(" in host_enqueue and
         "verifyTmd(tmd, rambuf->size)" in host_enqueue and
         "tmd->tid != entry->tid" in host_enqueue and
         "item->hostQueueId = hostQueueId;" in host_enqueue and
-        "result == 1" in host_enqueue and "result == 2 || result == 3" in host_enqueue,
-        "UI-independent storefront adapter verifies TMD and preserves native queue ownership");
+        "result == 1" in host_enqueue and "result == 2 || result == 3" in host_enqueue and
+        "toUSB != ((installDevice & NUSDEV_USB) != 0)" in host_enqueue and
+        "installDevice != getUSB()" in host_enqueue,
+        "UI-independent storefront adapter verifies TMD, validates the selected install device, and preserves native queue ownership");
 require("bool proccessQueue()" in queue_c and "downloadTitle(" in queue_c,
         "native queue worker uses the real downloader")
 require("generateTik(" not in downloader and "generateTik(" not in installer,
