@@ -1,165 +1,163 @@
 #!/usr/bin/env python3
-"""Expose a headless, verified-TMD enqueue entry point inside NUSspli's own predownload module."""
+"""Add a UI-independent storefront enqueue adapter to pinned NUSspli."""
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1] / "third_party" / "NUSspli"
 
-def once(path, old, new, label):
-    p = ROOT / path
-    s = p.read_text(encoding="utf-8")
-    n = s.count(old)
-    if n != 1:
-        raise SystemExit(f"FAIL: {label}: expected one anchor, found {n}")
-    p.write_text(s.replace(old, new, 1), encoding="utf-8")
-    print(f"PASS: {label}")
+header = r'''#pragma once
 
-def count(path, old, new, expected, label):
-    p = ROOT / path
-    s = p.read_text(encoding="utf-8")
-    n = s.count(old)
-    if n != expected:
-        raise SystemExit(f"FAIL: {label}: expected {expected} anchors, found {n}")
-    p.write_text(s.replace(old, new), encoding="utf-8")
-    print(f"PASS: {label} ({n})")
+#include <stdbool.h>
+#include <stdint.h>
+#include <file.h>
+#include <titles.h>
 
-once("src/menu/predownloadMenu.c",
-     "static void *pdOverlay;",
-     "static void *pdOverlay;\nstatic uint32_t pdHostQueueId;",
-     "host queue ID is scoped to the predownload worker")
-once("src/menu/predownloadMenu.c",
-     "        titleInfo->entry = entry;\n",
-     "        titleInfo->entry = entry;\n        titleInfo->hostQueueId = pdHostQueueId;\n",
-     "native TitleData receives the storefront queue ID")
-once("src/menu/predownloadMenu.c",
-     """            addToScreenLog("\\"%s\\" is already queued", entry->name);""",
-     """            if(!queueIsHeadless())
-                addToScreenLog("\\"%s\\" is already queued", entry->name);""",
-     "duplicate queue notices do not call standalone UI in host mode")
-pd_path = ROOT / "src" / "menu" / "predownloadMenu.c"
-pd_source = pd_path.read_text(encoding="utf-8")
-fetch_start = pd_source.find("static bool pdFetchTmd()")
-fetch_end = pd_source.find("// The pre-selection questions", fetch_start)
-if fetch_start < 0 or fetch_end <= fetch_start:
-    raise SystemExit("FAIL: could not isolate pdFetchTmd()")
-fetch_body = pd_source[fetch_start:fetch_end]
-if fetch_body.count("        saveConfig(false);") != 2:
-    raise SystemExit("FAIL: expected two saveConfig calls inside pdFetchTmd()")
-fetch_body = fetch_body.replace("        saveConfig(false);",
-                                "        if(!queueIsHeadless()) saveConfig(false);")
-pd_path.write_text(pd_source[:fetch_start] + fetch_body + pd_source[fetch_end:],
-                   encoding="utf-8")
-print("PASS: TMD failure path does not write standalone config in host mode (2)")
-once("src/menu/predownloadMenu.c",
-     """        showErrorFrame(localise("Invalid title.tmd file!"));""",
-     """        if(queueIsHeadless())
-            queueReportError("Invalid title.tmd file!");
-        else
-            showErrorFrame(localise("Invalid title.tmd file!"));""",
-     "invalid TMD is reported without invoking standalone UI")
-
-anchor = """    return true;
-}
-
-// The pre-selection questions stay overlays"""
-host = """    return true;
-}
+#ifdef __cplusplus
+extern "C"
+{
+#endif
 
 /*
- * Called only by the single NUSspli engine worker. The caller owns the
- * TitleEntry and its name for the lifetime of the queued TitleData item.
- * This deliberately reuses pdFetchTmd(), including signature and title-ID
- * verification, before handing ownership to NUSspli's native queue.
+ * Called only by the single host engine worker. The caller must keep entry
+ * and entry->name alive until the native queue has completed the job.
  */
 bool nusspli_enqueue_host(const TitleEntry *entry, const char *titleVer,
                           const char *folderName, bool install,
                           NUSDEV downloadDevice, NUSDEV installDevice,
-                          bool toUSB, bool keepDownloadedFiles,
-                          uint32_t hostQueueId)
+                          bool toUSB, bool keepFiles, uint32_t hostQueueId);
+
+#ifdef __cplusplus
+}
+#endif
+'''
+
+source = r'''#include <host_enqueue.h>
+
+#include <stdio.h>
+#include <string.h>
+
+#include <downloader.h>
+#include <queue.h>
+#include <utils.h>
+
+#pragma GCC diagnostic ignored "-Wundef"
+#include <coreinit/memdefaultheap.h>
+#pragma GCC diagnostic pop
+
+static bool validDevice(NUSDEV dev, bool forInstall)
+{
+    if(dev == NUSDEV_USB01 || dev == NUSDEV_USB02)
+        return true;
+    if(dev == NUSDEV_MLC)
+        return true;
+    return !forInstall && dev == NUSDEV_SD;
+}
+
+static bool validFolder(const char *folder)
+{
+    if(folder == NULL)
+        return true;
+
+    for(const unsigned char *p = (const unsigned char *)folder; *p; ++p)
+        if(*p < 0x20 || *p > 0x7e || *p == '/' || *p == '\\' || *p == ':')
+            return false;
+    return true;
+}
+
+bool nusspli_enqueue_host(const TitleEntry *entry, const char *titleVer,
+                          const char *folderName, bool install,
+                          NUSDEV downloadDevice, NUSDEV installDevice,
+                          bool toUSB, bool keepFiles, uint32_t hostQueueId)
 {
     if(!queueIsHeadless() || entry == NULL || entry->name == NULL ||
-       entry->tid == 0 || hostQueueId == 0 || pdRambuf != NULL)
+       entry->tid == 0 || hostQueueId == 0 || !validDevice(downloadDevice, false) ||
+       (install && !validDevice(installDevice, true)) || !validFolder(folderName))
         return false;
 
     size_t nameLen = strlen(entry->name);
-    if(nameLen == 0 || nameLen >= 128)
+    size_t versionLen = titleVer == NULL ? 0 : strlen(titleVer);
+    size_t folderLen = folderName == NULL ? 0 : strlen(folderName);
+    if(nameLen == 0 || nameLen >= 128 || versionLen > 5 ||
+       folderLen >= sizeof(((TitleData *)0)->folderName))
         return false;
 
-    if(downloadDevice != NUSDEV_USB01 && downloadDevice != NUSDEV_USB02 &&
-       downloadDevice != NUSDEV_SD && downloadDevice != NUSDEV_MLC)
-        return false;
-
-    if(install && installDevice != NUSDEV_USB01 &&
-       installDevice != NUSDEV_USB02 && installDevice != NUSDEV_MLC)
-        return false;
-
-    if(titleVer == NULL)
-        titleVer = "";
-    size_t versionLen = strlen(titleVer);
-    if(versionLen > 5)
-        return false;
     for(size_t i = 0; i < versionLen; ++i)
         if(titleVer[i] < '0' || titleVer[i] > '9')
             return false;
 
-    if(folderName == NULL)
-        folderName = "";
-    size_t folderLen = strlen(folderName);
-    if(folderLen >= sizeof(pdFolderName))
+    RAMBUF *rambuf = allocRamBuf();
+    if(rambuf == NULL)
         return false;
-    for(size_t i = 0; i < folderLen; ++i)
-    {
-        unsigned char ch = (unsigned char)folderName[i];
-        if(ch < 0x20 || ch > 0x7e || ch == '/' || ch == '\\\\' || ch == ':')
-            return false;
-    }
 
-    pdEntry = entry;
-    memcpy(pdTitleVer, titleVer, versionLen + 1);
-    memcpy(pdFolderName, folderName, folderLen + 1);
-    pdRambuf = NULL;
-    pdTmd = NULL;
-    pdDls = 0;
-    dlDev = downloadDevice;
-    instDev = install ? installDevice : NUSDEV_NONE;
-    operation = install ? OPERATION_DOWNLOAD_INSTALL : OPERATION_DOWNLOAD;
-    keepFiles = keepDownloadedFiles;
-    pdHostQueueId = hostQueueId;
-    pdAutoAddToQueue = true;
-    pdToQueue = true;
-    pdMenuActive = false;
-    pdInstalled = false;
-
-    if(!pdFetchTmd())
+    char tid[17];
+    char url[256];
+    char tmdFile[] = "title.tmd";
+    hex(entry->tid, 16, tid);
+    int written = snprintf(url, sizeof(url), "%s%s/tmd%s%s",
+                           DOWNLOAD_URL, tid,
+                           versionLen ? "." : "",
+                           versionLen ? titleVer : "");
+    if(written < 0 || (size_t)written >= sizeof(url))
     {
-        pdHostQueueId = 0;
+        freeRamBuf(rambuf);
         return false;
     }
 
-    if(!addToOpQueue(pdRambuf, pdEntry, pdTitleVer, pdFolderName))
+    if(downloadFile(url, tmdFile, NULL,
+                    (FileType)(FILE_TYPE_TMD | FILE_TYPE_TORAM),
+                    false, NULL, rambuf) != 0)
     {
-        freeRamBuf(pdRambuf);
-        pdRambuf = NULL;
-        pdHostQueueId = 0;
+        freeRamBuf(rambuf);
+        queueReportError("NUSspli could not retrieve the title metadata.");
         return false;
     }
 
-    /* addToOpQueue transfers or frees the RAM buffer on every success path. */
-    pdRambuf = NULL;
-    pdHostQueueId = 0;
-    return true;
+    TMD *tmd = (TMD *)rambuf->buf;
+    if(tmd == NULL || verifyTmd(tmd, rambuf->size) != TMD_STATE_GOOD ||
+       tmd->tid != entry->tid)
+    {
+        freeRamBuf(rambuf);
+        queueReportError("NUSspli rejected invalid or mismatched title metadata.");
+        return false;
+    }
+
+    TitleData *item = (TitleData *)MEMAllocFromDefaultHeap(sizeof(TitleData));
+    if(item == NULL)
+    {
+        freeRamBuf(rambuf);
+        return false;
+    }
+    memset(item, 0, sizeof(*item));
+    item->tmd = tmd;
+    item->tmdSize = rambuf->size;
+    item->rambuf = rambuf;
+    item->operation = install ? OPERATION_DOWNLOAD_INSTALL : OPERATION_DOWNLOAD;
+    item->entry = entry;
+    if(versionLen)
+        memcpy(item->titleVer, titleVer, versionLen);
+    if(folderLen)
+        memcpy(item->folderName, folderName, folderLen);
+    item->dlDev = downloadDevice;
+    item->toUSB = toUSB;
+    item->keepFiles = keepFiles;
+    item->hostQueueId = hostQueueId;
+
+    int result = addToQueue(item);
+    if(result == 1)
+        return true; /* Native queue now owns item and rambuf. */
+
+    MEMFreeToDefaultHeap(item);
+    freeRamBuf(rambuf);
+    if(result == 2 || result == 3)
+        queueReportError("This title is already present in the NUSspli queue.");
+    else
+        queueReportError("NUSspli refused the title queue item.");
+    return false;
 }
+'''
 
-// The pre-selection questions stay overlays"""
-once("src/menu/predownloadMenu.c", anchor, host,
-     "headless storefront enqueue reuses verified native TMD and queue ownership")
+for path, content in (("include/host_enqueue.h", header), ("src/host_enqueue.c", source)):
+    target = ROOT / path
+    target.write_text(content, encoding="utf-8")
+    print(f"PASS: wrote {path}")
 
-once("include/menu/predownload.h",
-     "    bool predownloadMenu(const TitleEntry *entry, NUSDEV forcedInstDev);",
-     """    bool predownloadMenu(const TitleEntry *entry, NUSDEV forcedInstDev);
-    bool nusspli_enqueue_host(const TitleEntry *entry, const char *titleVer,
-                              const char *folderName, bool install,
-                              NUSDEV downloadDevice, NUSDEV installDevice,
-                              bool toUSB, bool keepDownloadedFiles,
-                              uint32_t hostQueueId);""",
-     "public host enqueue declaration")
-print("NUSspli host enqueue adapter applied (source transformation only; engine still requires compilation and host bootstrap).")
+print("UI-independent NUSspli storefront enqueue adapter installed.")
