@@ -106,6 +106,11 @@ require("nus_status_is_terminal" in local_server and
         "never evict a job that is still in progress" in local_server and
         "status snapshot full; preserving active jobs" in local_server,
         "status snapshot eviction preserves active jobs and recycles terminal history only")
+require("s_nusReady = false;" in local_server and
+        "__atomic_store_n(&s_nusInstance, 0, __ATOMIC_SEQ_CST);" in local_server and
+        "memset(s_nusStatusUsed, 0, sizeof(s_nusStatusUsed));" in local_server and
+        "s_nusStatusNextTerminal = 0;" in local_server,
+        "applet close invalidates stale NUSspli instance and clears host snapshots")
 
 boot_table_start = boot.find("static const BootStep bootSteps[]")
 boot_table_end = boot.find("#define NUM_BOOT_STEPS", boot_table_start)
