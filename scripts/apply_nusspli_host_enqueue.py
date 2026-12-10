@@ -36,9 +36,12 @@ source = r'''#include <host_enqueue.h>
 #include <stdio.h>
 #include <string.h>
 
-#include <downloader.h>
 #include <queue.h>
 #include <utils.h>
+
+extern RAMBUF *allocRamBuf(void);
+extern void freeRamBuf(RAMBUF *rambuf);
+extern int downloadFile(const char *url, char *file, void *data, FileType type, bool resume, void *queueData, RAMBUF *rambuf);
 
 #pragma GCC diagnostic ignored "-Wundef"
 #include <coreinit/memdefaultheap.h>
@@ -161,4 +164,16 @@ for path, content in (("include/host_enqueue.h", header), ("src/host_enqueue.c",
     target.write_text(content, encoding="utf-8")
     print(f"PASS: wrote {path}")
 
+# queue.h queue counters are fixed-width integers; Curl is only needed by downloader.c.
+queue_header = ROOT / "include" / "queue.h"
+qh = queue_header.read_text(encoding="utf-8")
+if qh.count("#include <curl/curl.h>") != 1:
+    raise SystemExit("FAIL: expected one curl include in queue.h")
+qh = qh.replace("#include <curl/curl.h>", "#include <stdint.h>")
+if qh.count("curl_off_t downloaded;") != 1 or qh.count("curl_off_t dlSize;") != 1:
+    raise SystemExit("FAIL: queue byte counter declarations changed")
+qh = qh.replace("curl_off_t downloaded;", "int64_t downloaded;")
+qh = qh.replace("curl_off_t dlSize;", "int64_t dlSize;")
+queue_header.write_text(qh, encoding="utf-8")
+print("PASS: queue ABI no longer imports Curl headers")
 print("UI-independent NUSspli storefront enqueue adapter installed.")

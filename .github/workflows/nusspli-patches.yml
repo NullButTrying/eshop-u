@@ -78,12 +78,8 @@ jobs:
             python3 scripts/apply_nusspli_queue_headless.py
             compiler="$(find "$DEVKITPRO" -path "*/bin/powerpc-eabi-gcc" -print -quit)"
             test -n "$compiler" && test -x "$compiler"
-            curl_header="$(find "$DEVKITPRO" -path "*/include/curl/curl.h" -print -quit)"
-            test -n "$curl_header"
-            curl_include="$(dirname "$(dirname "$curl_header")")"
-            echo "Using curl headers from $curl_include"
             "$compiler" -std=gnu11 -Wall -Wextra -O2 -ffunction-sections -D__WIIU__ -D__WUT__ -DIOAPI_NO_64 -D__unix__ \
-              -I"$DEVKITPRO/wut/include" -I"$curl_include" \
+              -I"$DEVKITPRO/wut/include" \
               -Ithird_party/NUSspli/include -c third_party/NUSspli/src/host_enqueue.c \
               -o /tmp/nusspli-host-enqueue.o
           '
