@@ -34,6 +34,8 @@ jobs:
           test "$actual" = "$expected"
       - name: Check adaptation scripts parse
         run: python3 -m py_compile scripts/apply_nusspli_title_id_guard.py scripts/apply_nusspli_queue_progress.py scripts/apply_nusspli_installer_progress.py scripts/apply_nusspli_queue_headless.py scripts/check_nusspli_contract.py
+      - name: Check storefront JavaScript syntax
+        run: node --check shop/ninja/js/eshop.js
       - name: Apply maintained source adaptations
         shell: bash
         run: |
