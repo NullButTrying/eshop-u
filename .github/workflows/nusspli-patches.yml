@@ -6,6 +6,15 @@ on:
       - dev/nusspli-test
     paths:
       - "patches/nusspli/**"
+      - "scripts/check_nusspli_contract.py"
+      - "scripts/apply_nusspli_title_id_guard.py"
+      - "scripts/apply_nusspli_queue_progress.py"
+      - "scripts/apply_nusspli_installer_progress.py"
+      - "scripts/apply_nusspli_host_enqueue.py"
+      - "scripts/apply_nusspli_queue_headless.py"
+      - "src/**"
+      - "Makefile"
+      - ".github/wiiu-builder.Dockerfile"
       - ".gitmodules"
       - ".github/workflows/nusspli-patches.yml"
   workflow_dispatch:
@@ -24,17 +33,81 @@ jobs:
           expected="80be5b85983d52655b6e2a1a67beb39fa38f5229"
           actual="$(git -C third_party/NUSspli rev-parse HEAD)"
           test "$actual" = "$expected"
-      - name: Apply-check maintained patches in order
+      - name: Check adaptation scripts parse
+        run: python3 -m py_compile scripts/apply_nusspli_title_id_guard.py scripts/apply_nusspli_queue_progress.py scripts/apply_nusspli_installer_progress.py scripts/apply_nusspli_host_enqueue.py scripts/apply_nusspli_queue_headless.py scripts/check_nusspli_contract.py
+      - name: Check storefront JavaScript syntax
+        run: node --check shop/ninja/js/eshop.js
+      - name: Apply maintained source adaptations
         shell: bash
         run: |
           set -euo pipefail
           cd third_party/NUSspli
-          for patch in ../../patches/nusspli/000*.patch; do
+          for patch in ../../patches/nusspli/000[1-3]-*.patch; do
             echo "Checking $patch"
             git apply --check "$patch"
             git apply "$patch"
           done
-          if grep -n "generateTik(" src/downloader.c src/installer.c; then
-            echo "Download/install path still contains synthetic ticket generation"
-            exit 1
-          fi
+          cd ../..
+          python3 scripts/apply_nusspli_title_id_guard.py
+          python3 scripts/apply_nusspli_queue_progress.py
+          python3 scripts/apply_nusspli_installer_progress.py
+          python3 scripts/apply_nusspli_host_enqueue.py
+          python3 scripts/apply_nusspli_queue_headless.py
+          python3 scripts/check_nusspli_contract.py
+
+  wiiu-plugin-build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Build pinned devkitPro environment
+        run: docker build -f .github/wiiu-builder.Dockerfile -t eshop-u-wiiu-builder .
+      - name: Compile the NUSspli host enqueue adapter
+        run: |
+          docker run --rm -v "${{ github.workspace }}:/project" -w /project eshop-u-wiiu-builder bash -lc '
+            set -euo pipefail
+            cd third_party/NUSspli
+            for patch in ../../patches/nusspli/000[1-3]-*.patch; do git apply "$patch"; done
+            cd ../..
+            python3 scripts/apply_nusspli_title_id_guard.py
+            python3 scripts/apply_nusspli_queue_progress.py
+            python3 scripts/apply_nusspli_installer_progress.py
+            python3 scripts/apply_nusspli_host_enqueue.py
+            python3 scripts/apply_nusspli_queue_headless.py
+            compiler="$(find "$DEVKITPRO" -path "*/bin/powerpc-eabi-gcc" -print -quit)"
+            test -n "$compiler" && test -x "$compiler"
+            "$compiler" -std=gnu11 -Wall -Wextra -O2 -ffunction-sections -D__WIIU__ -D__WUT__ -DIOAPI_NO_64 -D__unix__ \
+              -I"$DEVKITPRO/wut/include" \
+              -Ithird_party/NUSspli/include -c third_party/NUSspli/src/host_enqueue.c \
+              -o /tmp/nusspli-host-enqueue.o
+          '
+      - name: Compile NUSspli engine core objects (headless extraction check)
+        run: |
+          docker run --rm -v "${{ github.workspace }}:/project" -w /project eshop-u-wiiu-builder bash -lc '
+            set -euo pipefail
+            # Patches were applied in the preceding step to this shared checkout.
+            # Source adaptations were already applied in the preceding adapter step.
+            # Re-running them is not idempotent.
+            compiler="$(find "$DEVKITPRO" -path "*/bin/powerpc-eabi-gcc" -print -quit)"
+            test -n "$compiler" && test -x "$compiler"
+            mkdir -p /tmp/nusspli-core-objects
+            for source in queue downloader installer filesystem ioQueue file titles ticket tmd crypto; do
+              echo "Compiling NUSspli core: $source.c"
+              "$compiler" -std=gnu11 -Wall -Wextra -O2 -ffunction-sections -D__WIIU__ -D__WUT__ -DIOAPI_NO_64 -D__unix__ \
+                -I"$DEVKITPRO/wut/include" -I"$DEVKITPRO/portlibs/wiiu/include" \
+                -Ithird_party/NUSspli/include -c "third_party/NUSspli/src/$source.c" \
+                -o "/tmp/nusspli-core-objects/$source.o"
+            done
+          '
+      - name: Compile Aroma WUPS plugin
+        run: docker run --rm -v "${{ github.workspace }}:/project" -w /project eshop-u-wiiu-builder bash -lc "make clean && make"
+      - name: Verify plugin artifact
+        run: test -s eshop-u.wps
+      - name: Upload WUPS plugin
+        uses: actions/upload-artifact@v4
+        with:
+          name: eshop-u-wps
+          path: eshop-u.wps
+          if-no-files-found: error

@@ -1,0 +1,36 @@
+name: Wii U plugin build
+
+on:
+  push:
+    branches:
+      - dev/nusspli-test
+    paths:
+      - "src/**"
+      - "Makefile"
+      - ".github/workflows/wiiu-build.yml"
+      - ".github/wiiu-builder.Dockerfile"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Build pinned devkitPro environment
+        run: docker build -f .github/wiiu-builder.Dockerfile -t eshop-u-wiiu-builder .
+      - name: Compile Aroma WUPS plugin
+        run: docker run --rm -v "${{ github.workspace }}:/project" -w /project eshop-u-wiiu-builder bash -lc "make clean && make"
+      - name: Verify plugin artifact
+        run: test -s eshop-u.wps
+      - name: Upload WUPS plugin
+        uses: actions/upload-artifact@v4
+        with:
+          name: eshop-u-wps
+          path: eshop-u.wps
+          if-no-files-found: error

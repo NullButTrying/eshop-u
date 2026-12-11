@@ -81,3 +81,27 @@ Before enabling any catalogue download action:
 
 Until these gates pass, `/nus/*` must continue to report
 `engine_unavailable` rather than simulate a successful download.
+
+## Verified upstream enqueue path (v1.159)
+
+The exact source path has now been checked against the pinned upstream commit:
+
+1. `src/menu/downloadMenu.c` parses the 16-character title ID, converts it to the native 64-bit TID, and calls `getTitleEntryByTid()`. It refuses unknown IDs.
+2. `src/menu/predownloadMenu.c:pdFetchTmd()` allocates a `RAMBUF`, builds `DOWNLOAD_URL + titleId + "/tmd"` (plus an optional version suffix), downloads the TMD with `downloadFile(... FILE_TYPE_TMD | FILE_TYPE_TORAM ...)`, and requires `verifyTmd(...) == TMD_STATE_GOOD`.
+3. The same function computes the expected content size from every TMD content and includes H3 data for hashed contents.
+4. `addToOpQueue()` creates `TitleData` with the verified TMD, its owning `RAMBUF`, title database entry, version, folder name, operation, download device, install target and keep-files setting. `addToQueue()` takes ownership only when it returns 1; duplicate results 2/3 have their own buffer cleanup path.
+5. `src/queue.c:proccessQueue()` is the actual queue consumer. It checks free space, calls `downloadTitle()` for downloads, and then performs installation through the native installer path.
+
+### Consequences for the adapter
+
+- The metadata fetch/verify/size calculation is a clean extraction candidate, but it must additionally verify that the TMD's embedded `tid` equals the requested TID before queue ownership is transferred.
+- The adapter must preserve the `RAMBUF` lifetime rules and the distinct `addToQueue()` return codes. A shallow copy of `TitleData` or freeing the buffer after successful insertion would be incorrect.
+- The title database lookup is `getTitleEntryByTid(uint64_t)` in `src/titles.c`; it is not a generic catalogue search. The initial headless API should therefore reject unknown title IDs just as NUSspli's own title-ID screen does.
+- The queue is a linked list with no host-facing synchronization in upstream `queue.c`. The storefront HTTP thread must not call `addToQueue()` concurrently with `proccessQueue()` or queue cleanup. Queue mutation needs a single owner or a lock that covers iteration, insertion, removal and shutdown.
+- The standalone boot sequence in `src/menu/bootScreen.c` initializes crypto, MCP, notification support, downloader, I/O worker, config, SW keyboard and finally the queue. The host adapter cannot simply call `initQueue()` and `downloadTitle()`: crypto, MCP, filesystem/FSA, downloader/curl, I/O and title database prerequisites must be initialized in a controlled order, without taking ownership of eShop-U's shared socket library.
+- `proccessQueue()` currently processes the list synchronously and exposes no per-item lifecycle snapshots. The headless worker must own the queue and publish item state/progress to eShop-U; the browser must remain a polling client and never run native work itself.
+
+### Immediate implementation gate
+
+Do not wire the storefront's enqueue endpoint to a partial adapter. Before enabling it, the next native patch must provide a serialized host command queue, a verified-TMD enqueue routine, and an owned worker lifecycle. The following patch then replaces downloader and installer UI progress/cancel calls with host callbacks. The current patch workflow only proves that maintained source patches apply; a separate devkitPro/WUT compile-and-link job is still required.
+
