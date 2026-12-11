@@ -83,6 +83,29 @@ jobs:
               -Ithird_party/NUSspli/include -c third_party/NUSspli/src/host_enqueue.c \
               -o /tmp/nusspli-host-enqueue.o
           '
+      - name: Compile NUSspli engine core objects (headless extraction check)
+        run: |
+          docker run --rm -v "${{ github.workspace }}:/project" -w /project eshop-u-wiiu-builder bash -lc '
+            set -euo pipefail
+            cd third_party/NUSspli
+            for patch in ../../patches/nusspli/000[1-3]-*.patch; do git apply "$patch"; done
+            cd ../..
+            python3 scripts/apply_nusspli_title_id_guard.py
+            python3 scripts/apply_nusspli_queue_progress.py
+            python3 scripts/apply_nusspli_installer_progress.py
+            python3 scripts/apply_nusspli_host_enqueue.py
+            python3 scripts/apply_nusspli_queue_headless.py
+            compiler="$(find "$DEVKITPRO" -path "*/bin/powerpc-eabi-gcc" -print -quit)"
+            test -n "$compiler" && test -x "$compiler"
+            mkdir -p /tmp/nusspli-core-objects
+            for source in queue downloader installer filesystem ioQueue file titles ticket tmd crypto; do
+              echo "Compiling NUSspli core: $source.c"
+              "$compiler" -std=gnu11 -Wall -Wextra -O2 -ffunction-sections -D__WIIU__ -D__WUT__ -DIOAPI_NO_64 -D__unix__ \
+                -I"$DEVKITPRO/wut/include" -I"$DEVKITPRO/portlibs/wiiu/include" \
+                -Ithird_party/NUSspli/include -c "third_party/NUSspli/src/$source.c" \
+                -o "/tmp/nusspli-core-objects/$source.o"
+            done
+          '
       - name: Compile Aroma WUPS plugin
         run: docker run --rm -v "${{ github.workspace }}:/project" -w /project eshop-u-wiiu-builder bash -lc "make clean && make"
       - name: Verify plugin artifact
