@@ -88,11 +88,8 @@ jobs:
           docker run --rm -v "${{ github.workspace }}:/project" -w /project eshop-u-wiiu-builder bash -lc '
             set -euo pipefail
             # Patches were applied in the preceding step to this shared checkout.
-            python3 scripts/apply_nusspli_title_id_guard.py
-            python3 scripts/apply_nusspli_queue_progress.py
-            python3 scripts/apply_nusspli_installer_progress.py
-            python3 scripts/apply_nusspli_host_enqueue.py
-            python3 scripts/apply_nusspli_queue_headless.py
+            # Source adaptations were already applied in the preceding adapter step.
+            # Re-running them is not idempotent.
             compiler="$(find "$DEVKITPRO" -path "*/bin/powerpc-eabi-gcc" -print -quit)"
             test -n "$compiler" && test -x "$compiler"
             mkdir -p /tmp/nusspli-core-objects
