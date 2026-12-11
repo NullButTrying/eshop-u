@@ -37,7 +37,7 @@ jobs:
             cd third_party/NUSspli
             for patch in ../../patches/nusspli/000[1-3]-*.patch; do git apply "$patch" || exit 10; done
             cd ../..
-            for s in title_id_guard queue_progress installer_progress host_enqueue queue_headless; do
+            for s in title_id_guard queue_progress installer_progress host_enqueue queue_headless compile_fixes; do
               python3 scripts/apply_nusspli_$s.py || exit 11
             done
             compiler="$(find "$DEVKITPRO" -path "*/bin/powerpc-eabi-gcc" -print -quit)"
@@ -59,7 +59,7 @@ jobs:
         run: |
           docker run --rm -v "${{ github.workspace }}:/project" -w /project eshop-u-wiiu-builder bash -lc '
             cd third_party/NUSspli && for p in ../../patches/nusspli/000[1-3]-*.patch; do git apply "$p" 2>/dev/null; done; cd ../..
-            for s in title_id_guard queue_progress installer_progress host_enqueue queue_headless; do python3 scripts/apply_nusspli_$s.py >/dev/null 2>&1; done
+            for s in title_id_guard queue_progress installer_progress host_enqueue queue_headless compile_fixes; do python3 scripts/apply_nusspli_$s.py >/dev/null 2>&1; done
             bash scripts/engine_symbol_report.sh' || true
           cat build-logs/compile-status.txt || true
       - name: Upload compiler log
