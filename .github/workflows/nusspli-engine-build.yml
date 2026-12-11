@@ -1,0 +1,73 @@
+name: NUSspli engine compile check
+
+# Compiles engine/eshop_nus_engine.c against the real devkitPro/WUT headers and
+# the patched NUSspli sources. Compiler output is always uploaded as an artifact
+# so failures can be read (and pasted back) without re-running locally.
+on:
+  push:
+    branches:
+      - dev/nusspli-test
+    paths:
+      - "engine/**"
+      - "patches/**"
+      - "scripts/apply_nusspli_*.py"
+      - ".github/workflows/nusspli-engine-build.yml"
+      - ".github/wiiu-builder.Dockerfile"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  compile:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Build pinned devkitPro environment
+        run: docker build -f .github/wiiu-builder.Dockerfile -t eshop-u-wiiu-builder .
+      - name: Apply NUSspli adaptations and compile the engine worker
+        run: |
+          mkdir -p build-logs
+          set +e
+          docker run --rm -v "${{ github.workspace }}:/project" -w /project eshop-u-wiiu-builder bash -lc '
+            set -uo pipefail
+            cd third_party/NUSspli
+            for patch in ../../patches/nusspli/000[1-3]-*.patch; do git apply "$patch" || exit 10; done
+            cd ../..
+            for s in title_id_guard queue_progress installer_progress host_enqueue queue_headless; do
+              python3 scripts/apply_nusspli_$s.py || exit 11
+            done
+            compiler="$(find "$DEVKITPRO" -path "*/bin/powerpc-eabi-gcc" -print -quit)"
+            test -x "$compiler" || exit 12
+            flags="-std=gnu11 -Wall -Wextra -O2 -ffunction-sections -D__WIIU__ -D__WUT__ -DIOAPI_NO_64 -D__unix__ \
+              -I$DEVKITPRO/wut/include -I$DEVKITPRO/portlibs/ppc/include \
+              -Ithird_party/NUSspli/include -Isrc"
+            rc=0
+            echo "== engine, gate closed (default build) ==" 
+            "$compiler" $flags -c engine/eshop_nus_engine.c -o /tmp/engine-closed.o || rc=1
+            echo "== engine, gate open (-DESHOP_NUS_SOCKETS_COORDINATED) =="
+            "$compiler" $flags -DESHOP_NUS_SOCKETS_COORDINATED -c engine/eshop_nus_engine.c -o /tmp/engine-open.o || rc=1
+            exit $rc
+          ' 2>&1 | tee build-logs/engine-compile.log
+          echo "status=${PIPESTATUS[0]}" >> "$GITHUB_OUTPUT"
+        id: build
+      - name: Engine source-set report (compile status and unresolved symbols)
+        if: always()
+        run: |
+          docker run --rm -v "${{ github.workspace }}:/project" -w /project eshop-u-wiiu-builder bash -lc '
+            cd third_party/NUSspli && for p in ../../patches/nusspli/000[1-3]-*.patch; do git apply "$p" 2>/dev/null; done; cd ../..
+            for s in title_id_guard queue_progress installer_progress host_enqueue queue_headless; do python3 scripts/apply_nusspli_$s.py >/dev/null 2>&1; done
+            bash scripts/engine_symbol_report.sh' || true
+          cat build-logs/compile-status.txt || true
+      - name: Upload compiler log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: engine-compile-log
+          path: build-logs/
+          if-no-files-found: warn
+      - name: Fail if compilation failed
+        run: test "${{ steps.build.outputs.status }}" = "0"
