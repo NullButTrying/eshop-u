@@ -63,6 +63,12 @@ void uiPump(UiWaitFrame frame, void *ctx) { (void) frame; (void) ctx; }
 void uiPauseRenderer(void) {}
 void uiResumeRenderer(void) {}
 
+/* The storefront has no NUSspli renderer. These callbacks are intentionally
+   inert; transfer progress is published through the host status ABI instead. */
+void drawDownloadProgressFrame(void *ctx) { (void) ctx; }
+void showNoSpaceOverlay(NUSDEV dev) { (void) dev; }
+void uiPresentFrame(void) {}
+
 /* ---- built-in title database: the storefront supplies the catalogue ---- */
 const TitleEntry *getTitleEntries(TITLE_CATEGORY cat) { (void) cat; return NULL; }
 size_t getTitleEntriesSize(TITLE_CATEGORY cat) { (void) cat; return 0; }
