@@ -232,14 +232,13 @@ int queueShowErrorDialog(const char *message, int options)
         queueReportError(message);
         return 0;
     }
-    return showErrorDialog(message, options);
+    /* This adapter is intentionally headless in the storefront process. */
+    (void)options;
+    return 0;
 }
 void queueShowErrorFrame(const char *message)
 {
-    if(queueIsHeadless())
-        queueReportError(message);
-    else
-        showErrorFrame(message);
+    queueReportError(message);
 }""",
 "headless error UI is redirected to host logging")
 
